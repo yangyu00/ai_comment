@@ -13,7 +13,6 @@ import os
 
 import pandas as pd
 
-from ai_comment import prompts
 from ai_comment.clients.model_client import async_llm_batch_queries, make_model_api
 from ai_comment.contract.columns import normalize_null
 from .atomic_io import atomic_text_write
@@ -26,7 +25,9 @@ class PipelineResultError(RuntimeError):
 
 
 async def ai_comment(config):
-    prompt_registry = prompts.prompt_registry
+    # 业务线差异（提示词注册中心与「行 → 包键」映射）由 Settings.transport_config 下发
+    prompt_registry = config["PROMPT_REGISTRY"]
+    prompt_key = config["PROMPT_KEY"]
 
     input_path = config["INPUT_PATH"]
     output_path = config["OUTPUT_PATH"]
@@ -56,11 +57,11 @@ async def ai_comment(config):
 
                 for row in df_input.itertuples():
                     values = [normalize_null(value) for value in row[1:]]
-                    type_id = str(values[-1]).replace("\\", "")
-                    prompt_object = prompt_registry.get(type_id)
-                    if type_id not in type_ids or prompt_object is None:
+                    key = prompt_key(values)
+                    prompt_object = prompt_registry.get(key)
+                    if key not in type_ids or prompt_object is None:
                         skipped_rows += 1
-                        logger.warning("身份标识 %s 未纳入处理，跳过该行", type_id)
+                        logger.warning("提示词键 %s 未纳入处理，跳过该行", key)
                         continue
                     qa_input = prompt_object.QaInput(*values)
                     sys_contents.append(prompt_object.sys_prompt)

@@ -91,8 +91,8 @@ usage() {
     cat <<'EOF'
 用法: ./run.sh [模式] [参数]              （详见 how_to_run.txt）
 
-  schedule/all        默认：后台启动常驻每日调度
-  once YYYY-MM-DD     立即跑一次分析（可用 --spec 参数透传）
+  schedule/all        默认：后台启动常驻调度（可透传 --profile 等参数）
+  once YYYY-MM-DD     立即跑一次分析（可用 --spec / --profile 参数透传）
   cleanup             只执行一次保留期清理
   test                运行项目离线回归测试
   shell               进入容器 /bin/sh（调试用）
@@ -120,7 +120,9 @@ usage() {
 示例:
   ./run.sh                              # 默认 schedule，后台常驻每日调度
   DETACH=0 ./run.sh schedule            # 前台复现启动错误，日志直接打终端
+  ./run.sh schedule --profile suixiao   # 常驻随销月度调度（也可写进 .env）
   ./run.sh once 2025-12-21              # 立即跑一次（自动前台）
+  ./run.sh once 2025-12-01 --profile suixiao --spec 2   # 只跑随销评语生成
   ./run.sh logs                         # 看启动失败原因
   ./run.sh stop                         # 归档日志并清理，然后改 .env 重新 ./run.sh
 EOF
@@ -132,6 +134,8 @@ if [[ $# -gt 0 ]]; then shift; fi
 case "$MODE" in
     schedule|all)
         CMD=(python3 -m ai_comment)
+        # 允许透传 --profile 等 CLI 参数（如 ./run.sh schedule --profile suixiao）
+        if [[ $# -gt 0 ]]; then CMD+=("$@"); fi
         ;;
     once)
         if [[ $# -lt 1 ]]; then

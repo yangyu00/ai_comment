@@ -18,6 +18,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Mapping, Optional
 
+from ai_comment.profiles import PROFILE_NAMES, get_profile
+
 PROJECT_ROOT = Path.cwd()
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,11 @@ class ModelSettings:
 
 @dataclass(frozen=True)
 class Settings:
+    # 业务线：daily（默认）| suixiao；差异项由 profile 描述，默认值随业务线切换
+    profile: str = "daily"
+    input_suffix: str = ""      # 空 = 回落 file_main_suffix
+    output_suffix: str = ""     # 空 = 回落 file_main_suffix
+
     # 调度
     update_hour: int = 17
     update_minute: int = 55
@@ -81,11 +88,24 @@ class Settings:
     # ---- 路径与文件名工厂 ----
     @staticmethod
     def file_inner_time_str(trigger_time: datetime) -> str:
-        """触发时间 → 文件名中的 14 位时间戳，如 2025-12-21 → 20251221000000。"""
+        """daily 业务线：触发时间 → 文件名中的 14 位时间戳，如 2025-12-21 → 20251221000000。"""
         return f"{trigger_time.year}{trigger_time.month:02d}{trigger_time.day:02d}000000"
 
+    def profile_obj(self):
+        """当前业务线的静态描述（不含 IO，由 config 层下发给任务侧）。"""
+        return get_profile(self.profile)
+
+    def effective_suffix(self, kind: str) -> str:
+        """输入 / 输出实际后缀；未单独配置时回落到 AC_FILE_MAIN_SUFFIX。"""
+        own = self.input_suffix if kind == "input" else self.output_suffix
+        return own or self.file_main_suffix
+
+    def inner_time_str(self, trigger_time: datetime) -> str:
+        """按当前业务线契约生成文件名内的 14 位时间戳。"""
+        return self.profile_obj().file_inner_time_str(trigger_time)
+
     def input_filename(self, trigger_time: datetime) -> str:
-        return f"{self.input_prefix}{self.file_inner_time_str(trigger_time)}.{self.file_main_suffix}"
+        return f"{self.input_prefix}{self.inner_time_str(trigger_time)}.{self.effective_suffix('input')}"
 
     def input_path(self, trigger_time: datetime) -> Path:
         return self.local_input_dir / self.input_filename(trigger_time)
@@ -94,7 +114,7 @@ class Settings:
         return f"{self.remote_input_dir.rstrip('/')}/{self.input_filename(trigger_time)}"
 
     def output_filename(self, trigger_time: datetime) -> str:
-        return f"{self.output_prefix_csv}{self.file_inner_time_str(trigger_time)}.{self.file_main_suffix}"
+        return f"{self.output_prefix_csv}{self.inner_time_str(trigger_time)}.{self.effective_suffix('output')}"
 
     def output_path(self, trigger_time: datetime) -> Path:
         return self.local_output_dir / self.output_filename(trigger_time)
@@ -112,8 +132,12 @@ class Settings:
 
     def transport_config(self, trigger_time: datetime) -> dict:
         """流水线任务的唯一运行时配置来源：仅含任务侧实际读取的键。"""
+        profile = self.profile_obj()
         return {
             "trigger_time": trigger_time,
+            "PROFILE": self.profile,
+            "PROMPT_REGISTRY": profile.prompt_registry,
+            "PROMPT_KEY": profile.prompt_key,
             "TYPE_IDS": sorted(self.type_ids),
             "BATCH_SIZE": self.batch_size,
             "INTERVAL_SECONDS": self.interval_seconds,
@@ -141,6 +165,14 @@ class Settings:
             self.update_hour, self.update_minute, self.update_second,
         ) + timedelta(seconds=self.delay_second)
 
+    def schedule_cycle_seconds(self) -> int:
+        """两次唤起之间的保守间隔，供常驻批次的超期兜底使用。
+
+        每天调度取 24h；按月调度取最短月 28 天，避免按「日」兜底把
+        本可轮询数天的月度批次在 24 小时后强行掐断。
+        """
+        return 24 * 3600 * (28 if self.update_day_of_month is not None else 1)
+
     # ---- 构造与校验 ----
     @classmethod
     def default(cls) -> "Settings":
@@ -150,26 +182,36 @@ class Settings:
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "Settings":
         e = env if env is not None else os.environ
-        values = {spec.attr: _read_env(e, spec, _SETTINGS_DEFAULTS[spec.attr])
+        profile_name = (e.get("AC_PROFILE", "") or "").strip() or _SETTINGS_DEFAULTS["profile"]
+        try:
+            profile = get_profile(profile_name)
+        except ValueError as exc:
+            raise ConfigurationError(str(exc)) from exc
+        # 业务线预设叠在 dataclass 默认值之上；同名 AC_* 环境变量仍是最高优先级
+        defaults = {**_SETTINGS_DEFAULTS, **profile.setting_defaults}
+
+        values = {spec.attr: _read_env(e, spec, defaults[spec.attr])
                   for spec in _SETTINGS_FIELDS}
         model_values = {spec.attr: _read_env(e, spec, _MODEL_DEFAULTS[spec.attr])
                         for spec in _MODEL_FIELDS}
         sftp_values = {spec.attr: _read_env(e, spec, _SFTP_DEFAULTS[spec.attr])
                        for spec in _SFTP_FIELDS}
+        values["profile"] = profile_name
 
         raw_types = e.get("AC_TYPE_IDS", "")
         values["type_ids"] = (
             frozenset(part.strip() for part in raw_types.split(",") if part.strip())
             if raw_types.strip()
-            else _SETTINGS_DEFAULTS["type_ids"]
+            else defaults["type_ids"]
         )
         values["local_input_dir"] = _resolve_dir(
-            e, "AC_LOCAL_INPUT_DIR", _SETTINGS_DEFAULTS["local_input_dir"])
+            e, "AC_LOCAL_INPUT_DIR", defaults["local_input_dir"])
         values["local_output_dir"] = _resolve_dir(
-            e, "AC_LOCAL_OUTPUT_DIR", _SETTINGS_DEFAULTS["local_output_dir"])
+            e, "AC_LOCAL_OUTPUT_DIR", defaults["local_output_dir"])
 
         raw_day = e.get("AC_UPDATE_DAY_OF_MONTH", "")
-        values["update_day_of_month"] = int(raw_day) if raw_day.strip() else None
+        values["update_day_of_month"] = (
+            int(raw_day) if raw_day.strip() else defaults["update_day_of_month"])
 
         values["sftp"] = SftpSettings(**sftp_values)
         values["model"] = ModelSettings(**model_values)
@@ -177,6 +219,9 @@ class Settings:
 
     def validate(self, strict: bool = True) -> None:
         """strict=False 用于 --cleanup-only / --check；凭据缺失时不会静默启动。"""
+        if self.profile not in PROFILE_NAMES:
+            raise ConfigurationError(
+                f"未知业务线 AC_PROFILE={self.profile!r}，可选：{', '.join(PROFILE_NAMES)}")
         if strict:
             required = {
                 "AC_SFTP_HOST": self.sftp.host,
@@ -224,6 +269,9 @@ class _EnvSpec:
 
 
 _SETTINGS_FIELDS = (
+    _EnvSpec("profile", "AC_PROFILE"),
+    _EnvSpec("input_suffix", "AC_INPUT_SUFFIX"),
+    _EnvSpec("output_suffix", "AC_OUTPUT_SUFFIX"),
     _EnvSpec("update_hour", "AC_UPDATE_HOUR", "int"),
     _EnvSpec("update_minute", "AC_UPDATE_MINUTE", "int"),
     _EnvSpec("update_second", "AC_UPDATE_SECOND", "int"),

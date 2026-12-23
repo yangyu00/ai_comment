@@ -21,10 +21,12 @@ TMP_MAX_AGE_SECONDS = 3600
 
 
 def _patterns(settings):
-    suffix = re.escape(settings.file_main_suffix)
+    # 输入 / 输出后缀可不同（随销月度业务线为 .AVL → .csv），清理规则分别跟随
+    in_suffix = re.escape(settings.effective_suffix("input"))
+    out_suffix = re.escape(settings.effective_suffix("output"))
     return (
-        re.compile(rf"^{re.escape(settings.input_prefix)}(\d{{8}})\d{{6}}\.{suffix}$"),
-        re.compile(rf"^{re.escape(settings.output_prefix_csv)}(\d{{8}})\d{{6}}\.{suffix}$"),
+        re.compile(rf"^{re.escape(settings.input_prefix)}(\d{{8}})\d{{6}}\.{in_suffix}$"),
+        re.compile(rf"^{re.escape(settings.output_prefix_csv)}(\d{{8}})\d{{6}}\.{out_suffix}$"),
     )
 
 

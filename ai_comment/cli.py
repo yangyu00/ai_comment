@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +45,8 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--cleanup-only", action="store_true", help="只做一次保留期清理")
     parser.add_argument("--check", action="store_true", help="只校验配置与路径，不连任何外部服务")
+    parser.add_argument("--profile", default=None,
+                        help="业务线：daily（默认）| suixiao；等价于设置 AC_PROFILE，优先级最高")
     parser.add_argument("--log-level", default="INFO", help="日志级别，默认 INFO")
     parser.add_argument("--env-file", default=None, metavar="PATH", help="指定 .env 路径")
     parser.add_argument("--no-env-file", action="store_true", help="完全忽略 .env，只使用进程环境变量")
@@ -111,10 +114,11 @@ async def run_daily(settings: Settings) -> None:
                     trigger_time=trigger_time,
                 )
                 # 上限 = 等待触发 + 轮询总时长 + 余量，且给下一次唤起留出空档
+                # 月度业务线的唤起周期是 28 天量级，不能用 24h 掐断其轮询预算
                 budget = (settings.delay_second
                           + settings.interval_seconds * max(1, settings.retry_times))
                 max_seconds = min(budget + FINISH_MARGIN_SECONDS,
-                                  DAILY_CYCLE_SECONDS - FINISH_MARGIN_SECONDS)
+                                  settings.schedule_cycle_seconds() - FINISH_MARGIN_SECONDS)
                 await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
             finally:
                 try:
@@ -134,12 +138,15 @@ async def run_daily(settings: Settings) -> None:
 
 async def run(settings: Settings, args: argparse.Namespace) -> None:
     if args.check:
-        sample = settings.file_inner_time_str(datetime.now())
+        now = datetime.now()
         logger.info(
-            "配置自检通过：调度 %02d:%02d:%02d+%ds，批次 %d，输入 %s，输出 %s，示例时间戳 %s",
+            "配置自检通过：业务线 %s（%s），调度 %02d:%02d:%02d+%ds，批次 %d，"
+            "输入 %s，输出 %s，示例 %s → %s",
+            settings.profile, settings.profile_obj().description,
             settings.update_hour, settings.update_minute, settings.update_second,
             settings.delay_second, settings.batch_size,
-            settings.local_input_dir, settings.local_output_dir, sample,
+            settings.local_input_dir, settings.local_output_dir,
+            settings.input_filename(now), settings.output_filename(now),
         )
         return
 
@@ -155,14 +162,19 @@ async def run(settings: Settings, args: argparse.Namespace) -> None:
         await run_pipeline(settings, trigger_time, args.spec)
         return
 
-    logger.info("常驻调度启动，每日 %02d:%02d:%02d 触发", settings.update_hour,
-                settings.update_minute, settings.update_second)
+    logger.info("常驻调度启动，业务线 %s，%02d:%02d:%02d 唤起（月内指定日 %s）",
+                settings.profile, settings.update_hour, settings.update_minute,
+                settings.update_second, settings.update_day_of_month or "每天")
     await run_daily(settings)
 
 
 def main(argv: list | None = None) -> int:
     args = parse_args(argv)
     configure_logging(args.log_level)
+
+    if args.profile:
+        # CLI 覆盖等价于 AC_PROFILE，先于 .env 写入，故进程环境变量优先级最高
+        os.environ["AC_PROFILE"] = args.profile
 
     if not args.no_env_file:
         loaded = apply_env_file(Path(args.env_file) if args.env_file else None)
