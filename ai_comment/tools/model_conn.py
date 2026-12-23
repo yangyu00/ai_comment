@@ -1,7 +1,7 @@
 """大模型接口（OpenAI 兼容 /v1/chat/completions）。
 
-- 配置由流水线的 transport_config 显式注入，不再读取另一份全局配置；
-- 整个批次复用一个 aiohttp ClientSession（连接池），不再逐条新建连接；
+- 配置由流水线的 transport_config 显式注入；
+- 整个批次复用一个 aiohttp ClientSession（连接池）；
 - 超时 / 网络异常按 AC_MODEL_MAX_RETRIES 退避重试，耗尽或返回结构异常降级为空串；
 - aiohttp 惰性导入：全离线回归测试不需要安装第三方网络栈。
 """

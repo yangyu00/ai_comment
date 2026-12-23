@@ -63,7 +63,7 @@ class QaInput(QaInputBase):
         return QaInput._convert2phrase("服务", suffix_rule, rank_pct)
 
 
-# 三段式解析与 20 列输出已统一在基类，口径差异只在 QaInput 的评级阈值
+# 三段式解析与 20 列输出在基类 QaOutputBase，口径差异只在 QaInput 的评级阈值
 QaOutput = QaOutputBase
 
 

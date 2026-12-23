@@ -1,7 +1,6 @@
 """提示词包注册中心：自动导入所有以 ai 开头的子包。
 
-包化后统一使用 ``ai_comment.prompts`` 绝对导入；动态导入仍走包相对名，
-不再依赖 sys.path hack。
+统一使用 ``ai_comment.prompts`` 绝对导入；动态导入走包相对名。
 """
 
 from __future__ import annotations

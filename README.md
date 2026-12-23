@@ -4,7 +4,6 @@
 
 一句话链路：SFTP 当天唯一 `F09219` 文件 → 逐条大模型生成三段式评语 → `WA0285` 明细并立即回传。触发时间由 `AC_UPDATE_HOUR:AC_UPDATE_MINUTE` + `AC_DELAY_SECOND` 决定（默认 17:55 唤起、18:00 触发）。
 
-> **工程化说明**：本版参照同组织项目 [86_reject_reason](https://github.com/yangyu00/86_reject_reason) 的工程实践重构骨架（配置外置、包化导入、统一日志、统一 CLI、依赖声明、容器化、离线测试、样例契约、保留期清理、凭据不入库）。业务逻辑与数据契约保持不变；参考项目里的 checkpoint / 抢占 / 查询 API / TPM 限流等机制**未照搬**，理由见第 9 节。
 
 ---
 
@@ -50,6 +49,7 @@
 | 3 | `tasks/sftp_service.py::sftp_put` | 校验结果文件存在且非空后回传；失败即抛 `SftpUploadError` |
 
 常驻模式下 `@schedule_at` 每天在调度时刻唤起批次创建，批次 `trigger_time` = 当天调度时刻 + `AC_DELAY_SECOND`；到达触发时间前的等待由 `sftp_get` 内部完成。所有同步 IO（paramiko、保留期清理）都走 `asyncio.to_thread`，不阻塞事件循环。
+远端输入文件 `F09219{YYYYMMDD}000000.csv` 由上游生成并放到 `AC_REMOTE_INPUT_DIR`，其获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值。`sftp_get` 在 `AC_RETRY_TIMES` 次轮询耗尽后抛 `SftpFetchError`，批次转 `BatchFailedError` 并以退出码 3 结束。属外部依赖。
 
 ---
 
@@ -80,9 +80,8 @@
 │   └── tools/                           # scheduler / model_conn / utils
 ```
 
-原有两层 `.idea/` IDE 配置已从仓库移除，`.gitignore` 仍保留忽略规则以防再次提交。
 
-依赖方向：`cli` → `tasks` → `tools` / `prompts` → `settings` / `models`。`prompts` 反向依赖 `tools` 中的文本模板与动态导入工具（`string.Template` 已由标准库提供，`utils.abs_import` 用于加载 `prompt.py`）；外部 IO 只集中在 `tools/model_conn.py` 与 `tasks/sftp_service.py`，便于测试注入假客户端。
+依赖方向：`cli` → `tasks` → `tools` / `prompts` → `settings` / `models`。`prompts` 反向依赖 `tools` 的动态导入工具（`utils.abs_import` 用于加载 `prompt.py`），文本模板使用标准库 `string.Template`；外部 IO 只集中在 `tools/model_conn.py` 与 `tasks/sftp_service.py`，便于测试注入假客户端。
 
 ---
 
@@ -93,6 +92,7 @@
 ### 必填凭据（6 项，缺失即退出码 2）
 
 `AC_SFTP_HOST` / `AC_SFTP_USER` / `AC_SFTP_PASSWORD`、`AC_MODEL_BASE_URL` / `AC_MODEL_NAME` / `AC_MODEL_KEY`。
+6 项取值与获取渠道 / 责任人由部署环境提供（占位：`<SFTP 凭据责任人>` / `<模型 API 凭据责任人>`）；仓库只在 `.env.example` 给出同名占位键，不提供真实取值。缺失时 `Settings.validate()` 抛 `ConfigurationError`，`cli.main()` 返回退出码 2。属外部依赖。
 
 ### 全部可覆盖项
 
@@ -203,14 +203,9 @@ python -m unittest discover -s tests -v
 
 ## 9. 审阅提示与工程边界
 
-- **凭据轮换**：改造前 `config.py` 的明文 SFTP 密码、MySQL 密码、模型 Key 与内网地址已被移除，但历史提交仍含明文；部署前请轮换凭据。
 - **时区敏感**：文件名日期、触发时间、等待秒数都基于 `datetime.now()`；容器固定 `TZ=Asia/Shanghai`，裸机运行务必保持一致。
 - **输出无表头**：下游按 20 列定长位置解析，字段顺序不可调整；契约常量的顺序由 `test_contracts.py` 严格断言。
-- **异常策略**：异常不再吞没，批次失败会以退出码 3 与 traceback 暴露；如需告警，可在 `run.sh` 或容器编排层监听非零退出与 `RestartCount`，无需再靠人工翻日志判断"是否真的跑成功"。
-- **部署口径**：生产用容器挂载整个项目，开发可用 `pip install -e .`；普通 `pip install .` 不支持相对目录与 `.env` 解析。
-- **调度注释口径**：旧 `config.py` 注释写「每天 18 点触发」，实际是 17:55 唤起 + 300 秒延时到 18:00 执行；改 `AC_DELAY_SECOND` 时需同步理解 `sftp_get` 的等待逻辑。
-- **目录迁移**：旧运行期输入目录 `avl_origin/` 已不再存在于仓库；实际输入统一落 `inbox/`，由 `.gitignore` 忽略。评级口径改由 `prompts/ai01/ai02/prompt.py` 与 `io_samples/` 承载。
-- **未照搬参考项目的机制**：86_reject_reason 的 SQLite checkpoint / 每日硬触发抢占 / `AbortSignal` / 缓冲时间倒推截止 / 动态 token 装桶 / TPM 限流 / 查询 API（两个 Echo 接口）/ 阶段二占比汇总与 WA0235，是为「10 万条明细 + 读侧闭环」设计的。本项目是**单阶段、单文件、逐条评语**链路，规模与交付物不同，因此只对齐其工程骨架与交付规范；若后续数据量或 SLA 上升到同等规模，可按其分层（`infra/` / `services/` / `api/`）继续演进。
+- **异常策略**：批次失败会以退出码 3 与 traceback 暴露；如需告警，可在 `run.sh` 或容器编排层监听非零退出与 `RestartCount`。
 - **镜像责任人**：仓库提供 `Dockerfile` 但不含可直接 `docker load` 的镜像包，须按 `how_to_run.txt` 第 5 节自行构建或由部署环境提供，责任人为部署方。
 
 ---
@@ -219,4 +214,3 @@ python -m unittest discover -s tests -v
 
 - 评级口径与提示词当前实现：`ai_comment/prompts/ai01/prompt.py`、`ai_comment/prompts/ai02/prompt.py`、`ai_comment/prompts/base_template/base_qa_io.py`。
 - 输入输出对照样例：`io_samples/F0921920251221000000.csv`、`io_samples/WA028520251221000000.csv`。
-- 工程化范式：[yangyu00/86_reject_reason](https://github.com/yangyu00/86_reject_reason)（`Settings` 声明表、轻量 dotenv、统一日志、Dockerfile + run.sh、全离线测试、io_samples 契约、保留期清理）。

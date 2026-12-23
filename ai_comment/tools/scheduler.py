@@ -1,8 +1,8 @@
 """顺序任务调度器与每日定时装饰器。
 
 - 任一任务失败即中止批次并抛出 BatchFailedError，由 CLI 转成非零退出码；
-- start_async 等待全部已排批次完成（不再 fire-and-forget）；
-- schedule_at 记录完整异常后上抛，不再静默重试。
+- start_async 等待全部已排批次完成；
+- schedule_at 记录完整异常后上抛。
 """
 
 from __future__ import annotations

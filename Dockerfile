@@ -1,7 +1,7 @@
 # ai_comment 运行时镜像
 #
 # 镜像只装依赖，不含项目源码：docker run 时由 run.sh 把整个项目挂到 /app。
-# 容器以非 root 运行，用户 uid/gid 默认与构建环境当前终端一致（1000/1000，box）。
+# 容器以非 root 运行，用户 uid/gid 由 ARG 提供（默认 1000/1000，box）。
 # 换机器或换用户时按需传 build-arg，例如：
 #   docker build --build-arg HOST_UID=$(id -u) --build-arg HOST_GID=$(id -g) \
 #                --build-arg HOST_USER=$(id -un) -t ai_comment:runtime .

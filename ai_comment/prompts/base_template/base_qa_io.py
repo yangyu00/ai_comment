@@ -1,7 +1,7 @@
 """输入 / 输出的公共值对象与三段式评语解析。
 
-输出列顺序的唯一实现处改为 ai_comment.models.OUTPUT_FIELDS；
-三段式评语解析上提到基类，ai01 / ai02 不再各自复制一份。
+输出列顺序的唯一实现处为 ai_comment.models.OUTPUT_FIELDS；
+三段式评语解析在基类 QaOutputBase。
 """
 
 from __future__ import annotations

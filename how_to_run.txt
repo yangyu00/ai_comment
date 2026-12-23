@@ -4,7 +4,7 @@ ai_comment 容器运行说明
 0. 文档口径
 ------------
   本文件只讲「怎么把容器跑起来」。架构、数据契约、配置项、降级与测试口径
-  一律以 README.md 为唯一事实源；两者冲突时以 README.md + run.sh 实际行为为准。
+  以源码 / 配置为准；与 README.md 冲突时以源码 / 配置与 run.sh 实际行为为准。
 
   仓库提供 Dockerfile（基于 python:3.12-slim），运行时镜像不含项目源码：
   run.sh 把整个项目目录挂载到容器 /app，源码、.env、inbox/、output/
@@ -17,7 +17,7 @@ ai_comment 容器运行说明
 1. 前置条件
 ------------
   - 已安装 Docker，当前终端用户能执行 docker
-  - Linux / glibc（镜像基于 python:3.12-slim，Alpine musl 不适用）
+  - Linux / glibc（镜像基于 python:3.12-slim）
   - 镜像已存在：先按第 5 节 build，或由部署方导入镜像包
   - pandas / aiohttp / paramiko 已装进镜像
 
@@ -30,7 +30,7 @@ ai_comment 容器运行说明
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD（端口默认 22）
     AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
 
-  .env 放项目根目录即可；也可以不建 .env，改用 -e 传环境变量。
+  .env 放项目根目录即可；也可以不建 .env，改用进程环境变量提供同名键。
   .env 只在进程启动时读一次，改完必须重启容器（见第 4 节）。
   校验命令：python -m ai_comment --check （只查配置与路径，不连外部服务）
 

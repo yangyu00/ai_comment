@@ -16,7 +16,7 @@ CONTAINER_NAME="${CONTAINER_NAME:-ai_comment}"
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
-# 日志落在挂载卷里，容器删掉也还在；output/ 已被 .gitignore 与清理正则排除
+# 日志落在挂载卷里，容器删掉也还在；output/ 已被 .gitignore 忽略，清理只命中命名契约产物与 .part/.tmp 残留
 LOG_FILE="${AC_RUN_LOG:-${PROJECT_ROOT}/output/run.log}"
 RUN_LOG_MAX_BYTES="${RUN_LOG_MAX_BYTES:-20971520}"   # 20 MiB
 DOCKER_LOG_LIMIT="${DOCKER_LOG_LIMIT:-1}"
