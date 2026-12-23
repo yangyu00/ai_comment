@@ -12,7 +12,7 @@
 | --- | --- |
 | 分层 | `config / contract / pipeline / prompts / runtime / clients` 六层，依赖单向，无 `sys.path` hack |
 | 配置 | `Settings` 的 dataclass 字段默认值是**唯一**默认值源；声明表只写键名与类型；无进程内全局单例，实例由 `cli` 显式下传 |
-| 项目根 | 启动工作目录（`Path.cwd()`）；容器 `-w /app`，裸机在项目根运行，不再由包文件位置推导 |
+| 项目根 | 启动工作目录（`Path.cwd()`）；容器 `-w /app`，裸机在项目根运行 |
 | 依赖 | `requirements.txt` 为唯一事实源，带主版本上界；`pyproject.toml` 动态依赖读取它；容器镜像只装依赖 |
 | 数据契约 | `contract/columns.py` 固定 20 列顺序，`contract/render.py` 唯一渲染/解析处 |
 | 提示词 | 静态注册 + `RatingRules` 阈值表驱动，ai01/ai02 只保留阈值与身份标识，无按路径动态导入 |
@@ -33,7 +33,7 @@
 {"title1": "能力定位", "content1": "...", "title2": "关键数据", "content2": "...", "title3": "训练建议", "content3": "..."}
 ```
 
-评级口径由 `prompts/ai0*/prompt.py` 的 `RatingRules` 阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异只在阈值：ai01 销售 30/50/90、转型 30/70；ai02 销售 30/50/80、转型 30/80。系统提示词与用户提示词模板冻结在 `prompts/text.py`，只有评级阈值数字由阈值表填入；**提示词文案与 0.3.0 逐字节一致，未改动任何提示词逻辑或措辞**。
+评级口径由 `prompts/ai0*/prompt.py` 的 `RatingRules` 阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异只在阈值：ai01 销售 30/50/90、转型 30/70；ai02 销售 30/50/80、转型 30/80。系统提示词与用户提示词模板冻结在 `prompts/text.py`，由 `RatingRules` 填入 `SYS_PROMPT_TEMPLATE` 的 `${sales_top}` / `${sales_good}` / `${tc_top}` 三个数字与 `${sales_rules}` / `${tc_rules}` 两行等级规则，其余文案冻结不动。
 
 ### 处理流水线
 
@@ -56,7 +56,7 @@
 .
 ├── pyproject.toml / requirements.txt   # 后者为依赖唯一事实源（带上界）；pandas / aiohttp / paramiko
 ├── .env.example                        # 全部可覆盖项占位模板
-├── .gitignore / .dockerignore           # 忽略 .env、inbox/、output/、日志与 .part/.tmp 等
+├── .gitignore / .dockerignore           # .gitignore 忽略 .env、inbox/、output/、日志与 .part/.tmp 等；.dockerignore 忽略 .env、inbox/、output/ 等
 ├── README.md / how_to_run.txt          # 架构与数据契约 / 容器运行说明
 ├── CHANGELOG.md                        # 版本变更与整改记录
 ├── Dockerfile / run.sh                 # 运行时镜像 / 一键启动脚本
@@ -76,7 +76,7 @@
 │   └── clients/                         # model_client.py / sftp_client.py
 ```
 
-依赖方向：`cli` → `pipeline` / `prompts` / `runtime` → `clients` / `contract` / `config`。`prompts` 不反向依赖工具层；外部 IO 只集中在 `clients/`，便于测试注入假客户端。
+依赖方向：`cli` → `pipeline` / `prompts` / `runtime` → `clients` / `contract` / `config`。外部 IO 只集中在 `clients/`，便于测试注入假客户端。
 
 ---
 
@@ -90,6 +90,8 @@
 
 `AC_SFTP_HOST` / `AC_SFTP_USER` / `AC_SFTP_PASSWORD`、`AC_MODEL_BASE_URL` / `AC_MODEL_NAME` / `AC_MODEL_KEY`。
 6 项取值与获取渠道 / 责任人由部署环境提供（占位：`<SFTP 凭据责任人>` / `<模型 API 凭据责任人>`）；仓库只在 `.env.example` 给出同名占位键，不提供真实取值。缺失时 `Settings.validate()` 抛 `ConfigurationError`，`cli.main()` 返回退出码 2。属外部依赖。
+
+模型侧上游契约：`AC_MODEL_BASE_URL` 需为 OpenAI 兼容 `/v1/chat/completions` 完整地址（占位形态见 `.env.example`），请求为 `POST`，头 `Authorization: Bearer ${AC_MODEL_KEY}`，体含 `model` = `AC_MODEL_NAME`、`messages`（system / user 两条）、`temperature` = `AC_MODEL_TEMPERATURE`；`AC_MODEL_TIMEOUT_SECONDS` 作为 `aiohttp.ClientTimeout(total=...)`，每个批次复用一个 `ClientSession`。响应文本取 `choices[0].message.content`；`KeyError` / `IndexError` / `TypeError` / `ValueError` 记 ERROR 后降级为空串，超时与其它异常按 `AC_MODEL_MAX_RETRIES` 退避重试（`min(2 ** (attempt - 1), 8)` 秒），耗尽记 ERROR 后降级为空串。属外部依赖；生产取值与获取渠道 / 责任人仍沿用上文占位，仓库不提供真实取值。
 
 ### 全部可覆盖项
 
@@ -109,6 +111,8 @@
 | 模型 | `AC_MODEL_TEMPERATURE` / `AC_MODEL_TIMEOUT_SECONDS` / `AC_MODEL_MAX_RETRIES` | 0 / 120 / 3 | 请求参数与超时、退避重试次数 |
 
 `--cleanup-only` 与 `--check` 以 `strict=False` 校验，不要求外部凭据；其余模式严格校验 6 项凭据与全部取值范围。`--check` 只打印配置摘要，不创建目录、不做清理、不连外部服务。
+
+取值范围与缺失行为：`validate()` 逐项限定 `AC_UPDATE_HOUR` 0~23、`AC_UPDATE_MINUTE` / `AC_UPDATE_SECOND` 0~59、`AC_UPDATE_DAY_OF_MONTH` 空或 1~31、`AC_DELAY_SECOND` ≥ 0、`AC_BATCH_SIZE` ≥ 1、`AC_INTERVAL_SECONDS` > 0、`AC_RETRY_TIMES` ≥ 0、`AC_RETENTION_DAYS` ≥ 1、`AC_MODEL_TIMEOUT_SECONDS` > 0、`AC_MODEL_MAX_RETRIES` ≥ 0、`AC_SFTP_PORT` 1~65535、`AC_TYPE_IDS` 不能为空；越界抛 `ConfigurationError`，`cli.main()` 返回退出码 2。除 6 项必填凭据外，环境变量为空或未设置时由 `_read_env()` 回落到 `Settings` / `ModelSettings` / `SftpSettings` 的 dataclass 字段默认值；`AC_LOCAL_INPUT_DIR` / `AC_LOCAL_OUTPUT_DIR` 相对值按 `PROJECT_ROOT` 解析，`AC_UPDATE_DAY_OF_MONTH` 空串解析为 `None`，`AC_TYPE_IDS` 按逗号切分为 `frozenset`。
 
 SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sftp_client.py` 的固定常量，不占用新的环境变量。
 
@@ -174,6 +178,8 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 ---
 
+列顺序常量 `OUTPUT_FIELDS` 的 20 个属性名按位置依次为：`op_time`、`city_id`、`city_name`、`county_id`、`county_name`、`channel_id`、`channel_name`、`recopid`、`day_dx`、`day_dx_pm`、`day_wt`、`day_wt_pm`、`day_cd`、`day_cd_pm`、`day_yy`、`day_yy_pm`、`day_slsc`、`day_slsc_pm`、`comment`、`position`；`INPUT_COLUMNS` 的中文列名与之按位置一一对应（`OUTPUT_COLUMNS = INPUT_COLUMNS`）。`QaInputBase.__init__` 用 `zip(OUTPUT_FIELDS, values)` 绑定属性，`QaOutputBase.__str__` 按同一常量顺序 `join`，`get_ranking()` 读取 `day_dx_pm` / `day_wt_pm` / `day_cd_pm` / `day_yy_pm` / `day_slsc_pm` 生成排名 JSON，`get_pre_comment()` 读取同组字段生成预评级文本。
+
 ## 7. 核心机制
 
 - **静态提示词注册**：`prompts/__init__.py` 导入 `ai01` / `ai02` 即完成注册，无 `pkgutil` 扫描、无按文件路径 `exec_module`；`PromptPackage` 显式持有类型、模板与类。`RatingRules` 驱动评级代码并填入系统提示词中的阈值数字，其余文案冻结不动；新增一类人员只需复制 `ai01/`、给出新阈值并加一行 import。
@@ -196,13 +202,16 @@ python -m unittest discover -s tests -v
 # 或 ./run.sh test
 ```
 
-覆盖：配置声明表与校验、默认值单源、`.env` 解析与优先级、20 列数据契约与渲染顺序、路径工厂、静态提示词注册与阈值表、提示词文案哈希锁定（与 0.3.0 逐字节一致）、三段式评语解析、顺序调度器、CLI 参数互斥与退出码契约、`--check` 无副作用、保留期 dry-run / 真实清理 / 活跃残留保护 / 自定义命名契约、统一日志格式、跨进程锁、SFTP 超时参数、原子下载与原子写、常驻每日清理。其中 `test_pipeline.py` 注入假模型客户端，跑通「输入 → 评语 → WA0285 明细」全链路并核验 20 列、三段 JSON、空值归一化与输入缺失上抛。
+覆盖：配置声明表与校验、默认值单源、`.env` 解析与优先级、20 列数据契约与渲染顺序、路径工厂、静态提示词注册与阈值表、提示词文案哈希锁定、三段式评语解析、顺序调度器、CLI 参数互斥与退出码契约、`--check` 无副作用、保留期 dry-run / 真实清理 / 活跃残留保护 / 自定义命名契约、统一日志格式、跨进程锁、SFTP 超时参数、原子下载与原子写、常驻每日清理。其中 `test_pipeline.py` 注入假模型客户端，跑通「输入 → 评语 → WA0285 明细」全链路并核验 20 列、三段 JSON、空值归一化与输入缺失上抛。
+
+可判定的成功信号：`python -m ai_comment --check` 打印「配置自检通过：调度 …，批次 …，输入 …，输出 …，示例时间戳 …」后返回 0，不创建目录、不做清理、不连外部服务；`python -m unittest discover -s tests -v` 12 个 `test_*.py`、73 项全离线通过；批次执行时调度器按 `sftp_get` → `ai_comment` → `sftp_put` 顺序打印「任务完成」并以「批次 {YYYY-MM-DD} 执行完成：成功 3」结束，`sftp_put` 打印「传输 … 完成」，CLI 最终返回退出码 0；退出码 2 为配置错、3 为运行失败（带 traceback）。
 
 ---
 
 ## 9. 审阅提示与工程边界
 
 - **时区敏感**：文件名日期、触发时间、等待秒数都基于 `datetime.now()`；容器固定 `TZ=Asia/Shanghai`，裸机运行务必保持一致。
+- **平台与并发基线**：跨进程互斥依赖 `fcntl`（`runtime/lock.py`）；非 Linux/glibc 平台 `fcntl` 导入失败时 `acquire()` 返回 `None`，跨进程锁退化为无锁，进程内 `asyncio.Lock` 仍防同进程重叠；容器镜像固定 `python:3.12-slim`，包要求 `requires-python >= 3.11`（`string.Template.get_identifiers`）。
 - **输出无表头**：下游按 20 列定长位置解析，字段顺序不可调整；契约常量的顺序由 `test_contracts.py` 严格断言。
 - **异常策略**：批次失败会以退出码 3 与 traceback 暴露；如需告警，可在 `run.sh` 或容器编排层监听非零退出与 `RestartCount`。
 - **依赖上界**：`requirements.txt` 固定主版本上界，避免构建时拉到跨大版本依赖；升级需先跑离线回归。

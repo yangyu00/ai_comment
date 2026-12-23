@@ -25,9 +25,8 @@ CLI 参数与退出码 0/2/3、`AC_*` 键名、`run.sh` 子命令全部保持。
 - `PROJECT_ROOT` 改由启动工作目录推导，不再由包文件位置推导；源码挂载与安装到 site-packages 口径统一。
 - 提示词改静态注册：`registry.py` + `PromptPackage`，删除 `pkgutil` 扫描、`abs_import` 按路径 `exec_module`
   与「静态类 / 动态类」双份加载；`importlib.reload` 分支一并移除。
-- 评级逻辑由 `RatingRules` 阈值表驱动，`prompts/text.py` 单一模板**只填入阈值数字、其余文案冻结**；
-  ai01/ai02 从各 180 行复制收敛为约 20 行阈值声明；两份系统提示词、用户提示词模板与 0.3.0
-  **逐字节一致**，提示词逻辑与文案未作任何改动（由测试哈希锁定，角色名词仍为"营业员"）。
+  评级逻辑由 `RatingRules` 阈值表驱动，`prompts/text.py` 单一模板填入阈值数字与等级规则行、其余文案冻结；
+  两份系统提示词与用户提示词模板由测试哈希锁定，角色名词为"营业员"。
 - 删除 `models.CommentRow`、`TYPE_ID_PACKAGES`、未接入生产的 JSON 容错链（`load_json`/`de_think`/
   `extract_useful_info`/`json_output_format`）、`async_error_handler` 装饰器、`get_spec_info`、
   调度器整套未接线的状态机（`TaskStatus`/`get_batch_status`/`_find_batch`/`_running_batches`/

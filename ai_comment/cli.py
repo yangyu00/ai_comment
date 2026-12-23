@@ -1,7 +1,7 @@
 """统一 CLI：配置加载 → 校验 → 调度 / 单次执行 / 清理 / 自检。
 
 启动顺序固定为 configure_logging → apply_env_file → Settings.from_env → validate；
-配置实例由 run() 显式下传，不再有进程内全局单例。
+配置实例由 run() 显式下传，无进程内全局单例。
 退出码：0 成功；2 配置错误（含非法日期）；3 运行/启动失败（带完整异常日志）。
 """
 
@@ -28,7 +28,7 @@ TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 DAILY_CYCLE_SECONDS = 24 * 3600
 FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
 
-# 进程内跨日互斥（跨进程互斥另见 runtime.lock）
+# 进程内批次互斥，防同进程批次重叠（跨进程互斥另见 runtime.lock）
 _DAILY_LOCK = asyncio.Lock()
 
 

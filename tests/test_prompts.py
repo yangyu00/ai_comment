@@ -61,9 +61,8 @@ class PromptRegistryTest(unittest.TestCase):
 
 
 class PromptTextFrozenTest(unittest.TestCase):
-    """提示词文案一字不动：与 0.3.0 两份 sys_prompt 逐字节一致。
+    """提示词文案哈希锁定的验收基线：BASELINE 固定 sys_prompt 与用户提示词模板的 SHA-256。
 
-    哈希取自 0.3.0 的 ai01/prompt.py、ai02/prompt.py 与 user_prompt_template，
     任何措辞/角色名词改动都会让本测试失败。
     """
 

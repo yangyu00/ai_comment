@@ -2,9 +2,9 @@
 
 - ``Settings`` 的 dataclass 字段默认值是全项目唯一的默认值定义处；
   ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
-  默认值由 ``dataclasses.fields()`` 派生，不再抄一遍。
+  默认值由 ``dataclasses.fields()`` 派生，声明表不重复写默认值。
 - 项目根 = 启动工作目录（容器 ``-w /app``，裸机在项目根运行），
-  不再由包文件位置推导，源码挂载与安装到 site-packages 行为一致。
+  源码挂载与安装到 site-packages 行为一致。
 - ``transport_config()`` 是流水线任务唯一的运行时配置来源，含已解析好的四个路径。
 """
 
@@ -258,7 +258,7 @@ _SFTP_FIELDS = (
 
 
 def _field_defaults(cls) -> dict:
-    """从 dataclass 的字段默认值派生，声明表不再重复写默认值。"""
+    """返回 dataclass 字段名到字段默认值的映射。"""
     result = {}
     for f in dataclasses.fields(cls):
         if f.default is not MISSING:
