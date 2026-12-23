@@ -22,7 +22,7 @@
 | 调度 | `runtime/scheduler.py` 顺序调度；进程内 `asyncio.Lock` + 跨进程 `fcntl` 文件锁双重互斥 |
 | 磁盘有界 | `retention.cleanup()` 启动前、常驻每日批次结束后各执行一次；活跃 `.part/.tmp` 有 1 小时保护 |
 | 日志与退出码 | `runtime/logging_conf.py` 唯一格式定义处；0 成功、2 配置错、3 运行失败（带 traceback） |
-| 测试 | `tests/` 12 个文件 73 项全离线 unittest，含注入假模型客户端的全链路回归 |
+| 测试 | `tests/` 13 个文件 106 项全离线 unittest，含注入假模型客户端的全链路回归 |
 
 ---
 
@@ -63,12 +63,12 @@
 ├── Dockerfile / run.sh                 # 运行时镜像 / 一键启动脚本
 ├── io_samples/                         # 输入 / 输出对照样例（daily 20 列 TSV；suixiao 4 列 TSV）
 │   ├── F0921920251221000000.csv / WA028520251221000000.csv
-│   └── suixiao/                        # 离线构造样例，非生产取值
-│       ├── F0927720251201000000.AVL
-│       └── WA031520251201000000.csv
+│   └── suixiao/                        # 字段形态取自真实 AVL 的 head -10，仅 10 行
+│       ├── F0927720261201000000.AVL
+│       └── WA031520261201000000.csv
 ├── inbox/                              # SFTP 拉回的当天输入（运行期生成，已忽略）
 ├── output/                             # 唯一输出目录（运行期生成，已忽略；含 .batch.lock）
-├── tests/                              # 13 个文件、102 项全离线 unittest
+├── tests/                              # 13 个文件、106 项全离线 unittest
 ├── ai_comment/                         # 可安装 Python 包
 │   ├── __main__.py / cli.py             # 统一入口、参数解析、常驻生命周期与退出码
 │   ├── config/                          # settings.py（默认值源 + 路径工厂）、env.py
@@ -221,9 +221,11 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 输入 `F09277{YYYYMM}01000000.AVL`、输出 `WA0315{YYYYMM}01000000.csv`，均为 Tab 分隔、无表头、UTF-8；文件名内日期固定为当月 01 日，与批次触发日是几号无关。输入 4 列（工号 / 职级 / 星级 / 产能标签），输出 4 列（工号 / 星级 / 产能 / 评语），顺序唯一定义在 `profiles/suixiao/contract.py::SX_OUTPUT_FIELDS`，`SxQaOutput.__str__` 直接遍历它。
 
-`SxQaInput` 由星级与产能标签拼出 `skill_tag`（`营装维服评价星级: X; 劳效: XX型; 销售能力: XX`），填入 sx01 用户提示词；系统提示词要求模型返回 `{"performance_review_comments": "..."}`，评语列就是该字段的**纯文本**，不是三段式 JSON。`SxQaOutput.parse` 沿用原项目的宽松 JSON 解析口径（剥 `<think>`、剥 ```json 代码块、中文引号归一、值内多余引号清洗），解析失败降级为空串而不是抛异常，保证写出结构完整的行。空值归一化仍复用 `contract/columns.py::normalize_null`，pandas 默认 NA 解析同样关闭，输出不会出现 `nan`。
+真实 AVL 的字段取值（已核对 `head -10`）：工号为短标识串；职级为 `0` / `中级` / `高级`；星级为 `无星` / `三星` / `四星` / `五星`；产能标签为「低产 / 高产」×「低销 / 高销」的四字组合，如 `低产低销`、`高产高销`。职级列只参与输入绑定，不出现在输出中；`0` 是普通取值而非空值记号，不做归一化。
 
-`io_samples/suixiao/` 下两份 4 列样例是**离线构造的契约核对样例，非生产取值**；`tests/test_suixiao_profile.py` 用注入的假模型客户端核验「AVL 输入 → WA0315 明细」全链路。
+`SxQaInput` 由星级与产能标签拼出 `skill_tag`（`营装维服评价星级: X; 劳效: XX型; 销售能力: XX`），其中 `XX` 由产能标签按 `[:2]` / `[2:]` 切出，例如 `低产高销` → `劳效: 低产型; 销售能力: 高销`，与 sx01 评价准则中的「劳效」「销售能力」两项一一对应；系统提示词要求模型返回 `{"performance_review_comments": "..."}`，评语列就是该字段的**纯文本**，不是三段式 JSON。`SxQaOutput.parse` 沿用原项目的宽松 JSON 解析口径（剥 `<think>`、剥 ```json 代码块、中文引号归一、值内多余引号清洗），解析失败降级为空串而不是抛异常，保证写出结构完整的行。空值归一化仍复用 `contract/columns.py::normalize_null`，pandas 默认 NA 解析同样关闭，输出不会出现 `nan`。
+
+`io_samples/suixiao/` 下两份 4 列样例共 10 行：**输入字段形态取自真实 `F0927720261201000000.AVL` 的 `head -10`，输出评语为按 sx01 准则离线构造的对照文本，非生产全量取值**；文件名与 `--check --profile suixiao` 打印的当月示例一致。`tests/test_suixiao_profile.py` 逐行核验样例的取值集合、逐行透传关系、`skill_tag` 拼装，并用注入的假模型客户端把样例喂进流水线跑通「AVL 输入 → WA0315 明细」全链路。
 
 ## 7. 核心机制
 
@@ -240,7 +242,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 ## 8. 测试
 
-`tests/` 共 13 个文件、102 项，标准库 `unittest`，**全离线、不连任何外部服务**（`aiohttp` / `paramiko` 惰性导入）：
+`tests/` 共 13 个文件、106 项，标准库 `unittest`，**全离线、不连任何外部服务**（`aiohttp` / `paramiko` 惰性导入）：
 
 ```bash
 python -m unittest discover -s tests -v
@@ -249,9 +251,9 @@ python -m unittest discover -s tests -v
 
 覆盖：配置声明表与校验、默认值单源、`.env` 解析与优先级、20 列数据契约与渲染顺序、路径工厂、静态提示词注册与阈值表、提示词文案哈希锁定、三段式评语解析、顺序调度器、CLI 参数互斥与退出码契约、`--check` 无副作用、保留期 dry-run / 真实清理 / 活跃残留保护 / 自定义命名契约、统一日志格式、跨进程锁、SFTP 超时参数、原子下载与原子写、常驻每日清理。其中 `test_pipeline.py` 注入假模型客户端，跑通「输入 → 评语 → WA0285 明细」全链路并核验 20 列、三段 JSON、空值归一化与输入缺失上抛。哈希锁定对象为两份系统提示词与用户提示词模板；`sys_prompt` 中「营业员」出现 3 次且不含「店总」，角色名词为「营业员」。
 
-`test_suixiao_profile.py`（29 项）另覆盖：业务线选择与未知名拒绝、预设与 `AC_*` 覆盖优先级、月度文件名与调度周期、输入 / 输出后缀、sx01 静态提示词包隔离、`skill_tag` 渲染、4 列契约与宽松评语解析降级、AVL → WA0315 全链路、`.AVL` 产物的保留期清理、CLI `--profile` 与退出码。
+`test_suixiao_profile.py`（33 项）另覆盖：业务线选择与未知名拒绝、预设与 `AC_*` 覆盖优先级、月度文件名与调度周期、输入 / 输出后缀、sx01 静态提示词包隔离、`skill_tag` 渲染、4 列契约与宽松评语解析降级、真实形态样例的取值集合 / 逐行透传 / 全链路消费、AVL → WA0315 全链路、`.AVL` 产物的保留期清理、CLI `--profile` 与退出码。
 
-可判定的成功信号：`python -m ai_comment --check` 打印「配置自检通过：调度 …，批次 …，输入 …，输出 …，示例时间戳 …」后返回 0，不创建目录、不做清理、不连外部服务；`python -m unittest discover -s tests -v` 13 个 `test_*.py`、102 项全离线通过；批次执行时调度器按 `sftp_get` → `ai_comment` → `sftp_put` 顺序打印「任务完成」并以「批次 {YYYY-MM-DD} 执行完成：成功 3」结束，`sftp_put` 打印「传输 … 完成」，CLI 最终返回退出码 0；退出码 2 为配置错、3 为运行失败（带 traceback）。
+可判定的成功信号：`python -m ai_comment --check` 打印「配置自检通过：调度 …，批次 …，输入 …，输出 …，示例时间戳 …」后返回 0，不创建目录、不做清理、不连外部服务；`python -m unittest discover -s tests -v` 13 个 `test_*.py`、106 项全离线通过；批次执行时调度器按 `sftp_get` → `ai_comment` → `sftp_put` 顺序打印「任务完成」并以「批次 {YYYY-MM-DD} 执行完成：成功 3」结束，`sftp_put` 打印「传输 … 完成」，CLI 最终返回退出码 0；退出码 2 为配置错、3 为运行失败（带 traceback）。
 
 ---
 
@@ -277,7 +279,7 @@ python -m unittest discover -s tests -v
 
 `ai_comment_suixiao` 的业务逻辑完整但未工程化：硬编码配置与凭据、`sys.path` hack、按路径动态导入提示词、逐条新建模型会话、任务异常被装饰器吞掉、调度器 `create_task` 不等待、无锁无清理、输出先写表头再删。两侧业务差异集中在**命名契约、数据契约、提示词、调度与默认配置**五处，因此没有把它的目录结构搬进来，而是以并列业务线 `suixiao` 接入：差异放进 `ai_comment/profiles/`，`daily` 与 `suixiao` 共用 `config / clients / pipeline / runtime / cli` 全部工程化能力。
 
-**daily 业务线的代码路径、默认行为与 73 项既有断言保持零改动**；新增 29 项回归，共 102 项。
+**daily 业务线的代码路径、默认行为与 73 项既有断言保持零改动**；新增 33 项回归，共 106 项。
 
 | 原 `ai_comment_suixiao` | 融合后 |
 | --- | --- |
@@ -297,4 +299,4 @@ python -m unittest discover -s tests -v
 
 **凭据风险提醒**：原 `ai_comment_suixiao/config.py` 以明文提交了 SFTP 密码、模型 API Key 与 MySQL 口令。融合产物不包含任何真实取值（模板只有占位符），但旧仓库的历史提交仍可读取，建议尽快轮换上述凭据并清理旧仓库历史。
 
-**验收口径**：`python -m unittest discover -s tests -v` 102 项全离线通过；`python -m ai_comment --check` 与 `--check --profile suixiao` 分别打印 daily / suixiao 的调度、批次、目录与示例文件名；`tests/test_suixiao_profile.py` 用假模型客户端跑通「`F09277....AVL` → `WA0315....csv`」4 列全链路。
+**验收口径**：`python -m unittest discover -s tests -v` 106 项全离线通过；`python -m ai_comment --check` 与 `--check --profile suixiao` 分别打印 daily / suixiao 的调度、批次、目录与示例文件名；`tests/test_suixiao_profile.py` 用假模型客户端跑通「`F09277....AVL` → `WA0315....csv`」4 列全链路。

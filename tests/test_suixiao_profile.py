@@ -28,10 +28,10 @@ from ai_comment.runtime.retention import cleanup
 
 TRIGGER = datetime(2025, 12, 21)
 
-# 构造的 4 列无表头 TSV 样例（非生产取值）
+# 与 io_samples/suixiao 真实字段形态一致的两行（用于单元级构造）
 SX_ROWS = (
-    "E001\tP6\t六星\t低产高销\n"
-    "E002\tP4\t四星\t高产低销\n"
+    "qgi4m002\t中级\t三星\t低产低销\n"
+    "j4zhd77p\t0\t无星\t低产高销\n"
 )
 FAKE_COMMENT = "该员工营装维服一体化能力较强，但劳效方面仍有提升空间。"
 FAKE_LLM_RESULT = json.dumps({"performance_review_comments": FAKE_COMMENT}, ensure_ascii=False)
@@ -149,28 +149,28 @@ class SuixiaoPromptTest(unittest.TestCase):
         self.assertEqual(list(self.pkg.prompt_args), ["skill_tag"])
 
     def test_user_prompt_renders_skill_tag(self):
-        inp = SxQaInput("E001", "P6", "六星", "低产高销")
+        inp = SxQaInput("j4zhd77p", "0", "无星", "低产高销")
         rendered = self.pkg.get_user_prompt(inp)
-        self.assertIn("营装维服评价星级: 六星; 劳效: 低产型; 销售能力: 高销", rendered)
+        self.assertIn("营装维服评价星级: 无星; 劳效: 低产型; 销售能力: 高销", rendered)
         self.assertIn("输出评语", rendered)
 
 
 class SuixiaoContractTest(unittest.TestCase):
     def _output(self):
-        return SxQaOutput(SxQaInput("E001", "P6", "六星", "低产高销"))
+        return SxQaOutput(SxQaInput("qgi4m002", "中级", "三星", "低产低销"))
 
     def test_input_and_output_fields(self):
-        inp = SxQaInput("E001", "P6", "六星", "低产高销")
+        inp = SxQaInput("qgi4m002", "中级", "三星", "低产低销")
         self.assertEqual((inp.employee_id, inp.grade, inp.star, inp.prod_capacity),
-                         ("E001", "P6", "六星", "低产高销"))
-        self.assertIn("劳效: 低产型", inp.skill_tag)
+                         ("qgi4m002", "中级", "三星", "低产低销"))
+        self.assertIn("劳效: 低产型; 销售能力: 低销", inp.skill_tag)
 
     def test_str_is_four_tab_columns(self):
         out = self._output()
         out.parse(FAKE_LLM_RESULT)
         parts = str(out).split("\t")
         self.assertEqual(len(parts), 4)
-        self.assertEqual(parts[:3], ["E001", "六星", "低产高销"])
+        self.assertEqual(parts[:3], ["qgi4m002", "三星", "低产低销"])
         self.assertEqual(parts[3], FAKE_COMMENT)
 
     def test_parse_plain_json(self):
@@ -201,7 +201,7 @@ class SuixiaoContractTest(unittest.TestCase):
         self.assertIsInstance(extract_comment_payload(FAKE_LLM_RESULT), dict)
 
     def test_null_markers_normalized(self):
-        inp = SxQaInput("E001", "NULL", "\\N", "null")
+        inp = SxQaInput("qgi4m002", "NULL", "\\N", "null")
         self.assertEqual(inp.star, "")
         self.assertEqual(inp.prod_capacity, "")
 
@@ -237,7 +237,7 @@ class SuixiaoPipelineOfflineTest(unittest.TestCase):
             for row in rows:
                 self.assertEqual(len(row), 4)
                 self.assertEqual(row[3], FAKE_COMMENT)
-            self.assertEqual(rows[0][:3], ["E001", "六星", "低产高销"])
+            self.assertEqual(rows[0][:3], ["qgi4m002", "三星", "低产低销"])
 
     def test_null_markers_never_become_nan(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,6 +258,73 @@ class SuixiaoPipelineOfflineTest(unittest.TestCase):
             with self.assertRaises(BatchFailedError):
                 self._run_spec2(s)
             self.assertFalse((s.local_output_dir / (s.output_filename(TRIGGER) + ".part")).exists())
+
+
+class SuixiaoSampleContractTest(unittest.TestCase):
+    """io_samples/suixiao 与真实 AVL 字段形态一致，且能被流水线直接消费。"""
+
+    ROOT = Path(__file__).resolve().parent.parent
+    SAMPLE_IN = ROOT / "io_samples" / "suixiao" / "F0927720261201000000.AVL"
+    SAMPLE_OUT = ROOT / "io_samples" / "suixiao" / "WA031520261201000000.csv"
+
+    @staticmethod
+    def _rows(path):
+        with path.open(encoding="utf-8", newline="") as file:
+            return [r for r in csv.reader(file, delimiter="\t") if r]
+
+    def test_input_sample_matches_real_avl_shape(self):
+        rows = self._rows(self.SAMPLE_IN)
+        self.assertEqual(len(rows), 10)
+        for row in rows:
+            with self.subTest(employee=row[0]):
+                self.assertEqual(len(row), 4)
+                self.assertIn(row[1], {"0", "中级", "高级"})
+                self.assertIn(row[2], {"无星", "三星", "四星", "五星"})
+                self.assertIn(row[3], {"低产低销", "低产高销", "高产低销", "高产高销"})
+
+    def test_output_sample_is_row_wise_counterpart(self):
+        ins, outs = self._rows(self.SAMPLE_IN), self._rows(self.SAMPLE_OUT)
+        self.assertEqual(len(outs), len(ins))
+        for i, (src, dst) in enumerate(zip(ins, outs)):
+            with self.subTest(row=i):
+                self.assertEqual(len(dst), 4)
+                self.assertEqual(dst[:3], [src[0], src[2], src[3]])
+                self.assertTrue(dst[3])
+                self.assertNotIn("\t", dst[3])
+
+    def test_skill_tag_from_real_capacity_labels(self):
+        for row in self._rows(self.SAMPLE_IN):
+            inp = SxQaInput(*row)
+            with self.subTest(employee=row[0]):
+                self.assertIn(f"营装维服评价星级: {row[2]}", inp.skill_tag)
+                self.assertIn(f"劳效: {row[3][:2]}型", inp.skill_tag)
+                self.assertIn(f"销售能力: {row[3][2:]}", inp.skill_tag)
+
+    def test_sample_runs_through_pipeline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox, output = root / "inbox", root / "output"
+            inbox.mkdir()
+            output.mkdir()
+            s = Settings.from_env({
+                "AC_PROFILE": "suixiao",
+                "AC_LOCAL_INPUT_DIR": str(inbox),
+                "AC_LOCAL_OUTPUT_DIR": str(output),
+            })
+            (inbox / s.input_filename(TRIGGER)).write_bytes(self.SAMPLE_IN.read_bytes())
+            import ai_comment.pipeline.generate as analyzer
+            with patch.object(analyzer, "async_llm_batch_queries", _fake_batch):
+                asyncio.run(run_pipeline(s, TRIGGER, spec=2))
+            result = output / s.output_filename(TRIGGER)
+            self.assertTrue(result.exists())
+            self.assertFalse(Path(str(result) + ".part").exists())
+            rows = self._rows(result)
+            self.assertEqual(len(rows), 10)
+            for src, dst in zip(self._rows(self.SAMPLE_IN), rows):
+                with self.subTest(employee=src[0]):
+                    self.assertEqual(len(dst), 4)
+                    self.assertEqual(dst[:3], [src[0], src[2], src[3]])
+                    self.assertEqual(dst[3], FAKE_COMMENT)
 
 
 class SuixiaoRetentionTest(unittest.TestCase):
