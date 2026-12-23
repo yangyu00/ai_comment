@@ -1,22 +1,24 @@
-"""集中配置：运行参数、路径工厂与外部连接信息。
+"""集中配置：唯一默认值源、路径工厂与任务配置投影。
 
-- 所有凭据只从 ``AC_*`` 环境变量读取，源码不保留明文；
-- 环境变量用声明表统一读取，默认值只写一次，避免多处漂移；
-- 输入目录为 ``inbox/``，输出固定在 ``output/``；文件名契约由路径工厂统一生成；
-- ``transport_config()`` 是流水线各任务唯一的运行时配置来源，含已解析好的四个路径，
-  任务侧不再各自拼接文件名，避免前缀/后缀/目录口径漂移。
+- ``Settings`` 的 dataclass 字段默认值是全项目唯一的默认值定义处；
+  ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
+  默认值由 ``dataclasses.fields()`` 派生，不再抄一遍。
+- 项目根 = 启动工作目录（容器 ``-w /app``，裸机在项目根运行），
+  不再由包文件位置推导，源码挂载与安装到 site-packages 行为一致。
+- ``transport_config()`` 是流水线任务唯一的运行时配置来源，含已解析好的四个路径。
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Mapping, Optional
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path.cwd()
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,10 @@ class Settings:
     def remote_output_path(self, trigger_time: datetime) -> str:
         return f"{self.remote_output_dir.rstrip('/')}/{self.output_filename(trigger_time)}"
 
+    def lock_path(self) -> Path:
+        """常驻批次的跨进程互斥锁文件（位于已忽略的 output/ 下）。"""
+        return self.local_output_dir / ".batch.lock"
+
     def ensure_directories(self) -> None:
         self.local_input_dir.mkdir(parents=True, exist_ok=True)
         self.local_output_dir.mkdir(parents=True, exist_ok=True)
@@ -130,24 +136,37 @@ class Settings:
 
     def trigger_time(self, now: datetime) -> datetime:
         """当天调度时刻 + 延时秒数。"""
-        return _trigger_time_of(now, self)
+        return datetime(
+            now.year, now.month, now.day,
+            self.update_hour, self.update_minute, self.update_second,
+        ) + timedelta(seconds=self.delay_second)
 
     # ---- 构造与校验 ----
     @classmethod
+    def default(cls) -> "Settings":
+        """与生产同一条构造路径的默认实例（供测试与自检使用）。"""
+        return cls.from_env({})
+
+    @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "Settings":
         e = env if env is not None else os.environ
-        values = {spec.attr: _read_env(e, spec) for spec in _SETTINGS_FIELDS}
-        model_values = {spec.attr: _read_env(e, spec) for spec in _MODEL_FIELDS}
-        sftp_values = {spec.attr: _read_env(e, spec) for spec in _SFTP_FIELDS}
+        values = {spec.attr: _read_env(e, spec, _SETTINGS_DEFAULTS[spec.attr])
+                  for spec in _SETTINGS_FIELDS}
+        model_values = {spec.attr: _read_env(e, spec, _MODEL_DEFAULTS[spec.attr])
+                        for spec in _MODEL_FIELDS}
+        sftp_values = {spec.attr: _read_env(e, spec, _SFTP_DEFAULTS[spec.attr])
+                       for spec in _SFTP_FIELDS}
 
         raw_types = e.get("AC_TYPE_IDS", "")
         values["type_ids"] = (
             frozenset(part.strip() for part in raw_types.split(",") if part.strip())
             if raw_types.strip()
-            else DEFAULT_TYPE_IDS
+            else _SETTINGS_DEFAULTS["type_ids"]
         )
-        values["local_input_dir"] = _resolve_dir(e, "AC_LOCAL_INPUT_DIR", PROJECT_ROOT / "inbox")
-        values["local_output_dir"] = _resolve_dir(e, "AC_LOCAL_OUTPUT_DIR", PROJECT_ROOT / "output")
+        values["local_input_dir"] = _resolve_dir(
+            e, "AC_LOCAL_INPUT_DIR", _SETTINGS_DEFAULTS["local_input_dir"])
+        values["local_output_dir"] = _resolve_dir(
+            e, "AC_LOCAL_OUTPUT_DIR", _SETTINGS_DEFAULTS["local_output_dir"])
 
         raw_day = e.get("AC_UPDATE_DAY_OF_MONTH", "")
         values["update_day_of_month"] = int(raw_day) if raw_day.strip() else None
@@ -196,63 +215,70 @@ class Settings:
             raise ConfigurationError("AC_SFTP_PORT 必须在 1~65535 之间")
 
 
-def _trigger_time_of(now: datetime, settings: "Settings") -> datetime:
-    """当天调度时刻 + 延时秒数。"""
-    return datetime(
-        now.year, now.month, now.day,
-        settings.update_hour, settings.update_minute, settings.update_second,
-    ) + timedelta(seconds=settings.delay_second)
-
-
-# ---- 环境变量声明表：一行一个键，类型与默认值集中在这里 ----
+# ---- 环境变量声明表：只声明键名与类型，默认值从 dataclass 派生 ----
 @dataclass(frozen=True)
-class _EnvField:
+class _EnvSpec:
     attr: str
     key: str
-    default: object
     kind: str = "str"        # str | int | float | bool
 
 
 _SETTINGS_FIELDS = (
-    _EnvField("update_hour", "AC_UPDATE_HOUR", 17, "int"),
-    _EnvField("update_minute", "AC_UPDATE_MINUTE", 55, "int"),
-    _EnvField("update_second", "AC_UPDATE_SECOND", 0, "int"),
-    _EnvField("delay_second", "AC_DELAY_SECOND", 300, "int"),
-    _EnvField("batch_size", "AC_BATCH_SIZE", 12, "int"),
-    _EnvField("input_prefix", "AC_INPUT_PREFIX", "F09219"),
-    _EnvField("output_prefix_csv", "AC_OUTPUT_PREFIX_CSV", "WA0285"),
-    _EnvField("file_main_suffix", "AC_FILE_MAIN_SUFFIX", "csv"),
-    _EnvField("remote_input_dir", "AC_REMOTE_INPUT_DIR", "/ftpdata2/data_reverse/wangsi/app_file"),
-    _EnvField("remote_output_dir", "AC_REMOTE_OUTPUT_DIR", "/bassgpfs2/data_reverse/wangsi"),
-    _EnvField("interval_seconds", "AC_INTERVAL_SECONDS", 600, "int"),
-    _EnvField("retry_times", "AC_RETRY_TIMES", 120, "int"),
-    _EnvField("retention_days", "AC_RETENTION_DAYS", 30, "int"),
-    _EnvField("retention_dry_run", "AC_RETENTION_DRY_RUN", False, "bool"),
+    _EnvSpec("update_hour", "AC_UPDATE_HOUR", "int"),
+    _EnvSpec("update_minute", "AC_UPDATE_MINUTE", "int"),
+    _EnvSpec("update_second", "AC_UPDATE_SECOND", "int"),
+    _EnvSpec("delay_second", "AC_DELAY_SECOND", "int"),
+    _EnvSpec("batch_size", "AC_BATCH_SIZE", "int"),
+    _EnvSpec("input_prefix", "AC_INPUT_PREFIX"),
+    _EnvSpec("output_prefix_csv", "AC_OUTPUT_PREFIX_CSV"),
+    _EnvSpec("file_main_suffix", "AC_FILE_MAIN_SUFFIX"),
+    _EnvSpec("remote_input_dir", "AC_REMOTE_INPUT_DIR"),
+    _EnvSpec("remote_output_dir", "AC_REMOTE_OUTPUT_DIR"),
+    _EnvSpec("interval_seconds", "AC_INTERVAL_SECONDS", "int"),
+    _EnvSpec("retry_times", "AC_RETRY_TIMES", "int"),
+    _EnvSpec("retention_days", "AC_RETENTION_DAYS", "int"),
+    _EnvSpec("retention_dry_run", "AC_RETENTION_DRY_RUN", "bool"),
 )
 
 _MODEL_FIELDS = (
-    _EnvField("base_url", "AC_MODEL_BASE_URL", ""),
-    _EnvField("name", "AC_MODEL_NAME", ""),
-    _EnvField("api_key", "AC_MODEL_KEY", ""),
-    _EnvField("temperature", "AC_MODEL_TEMPERATURE", 0.0, "float"),
-    _EnvField("timeout_seconds", "AC_MODEL_TIMEOUT_SECONDS", 120.0, "float"),
-    _EnvField("max_retries", "AC_MODEL_MAX_RETRIES", 3, "int"),
+    _EnvSpec("base_url", "AC_MODEL_BASE_URL"),
+    _EnvSpec("name", "AC_MODEL_NAME"),
+    _EnvSpec("api_key", "AC_MODEL_KEY"),
+    _EnvSpec("temperature", "AC_MODEL_TEMPERATURE", "float"),
+    _EnvSpec("timeout_seconds", "AC_MODEL_TIMEOUT_SECONDS", "float"),
+    _EnvSpec("max_retries", "AC_MODEL_MAX_RETRIES", "int"),
 )
 
 _SFTP_FIELDS = (
-    _EnvField("host", "AC_SFTP_HOST", ""),
-    _EnvField("port", "AC_SFTP_PORT", 22, "int"),
-    _EnvField("username", "AC_SFTP_USER", ""),
-    _EnvField("password", "AC_SFTP_PASSWORD", ""),
+    _EnvSpec("host", "AC_SFTP_HOST"),
+    _EnvSpec("port", "AC_SFTP_PORT", "int"),
+    _EnvSpec("username", "AC_SFTP_USER"),
+    _EnvSpec("password", "AC_SFTP_PASSWORD"),
 )
+
+
+def _field_defaults(cls) -> dict:
+    """从 dataclass 的字段默认值派生，声明表不再重复写默认值。"""
+    result = {}
+    for f in dataclasses.fields(cls):
+        if f.default is not MISSING:
+            result[f.name] = f.default
+        elif f.default_factory is not MISSING:  # 仅子配置对象，由 from_env 显式构造
+            result[f.name] = f.default_factory()
+    return result
+
+
+_SETTINGS_DEFAULTS = _field_defaults(Settings)
+_MODEL_DEFAULTS = _field_defaults(ModelSettings)
+_SFTP_DEFAULTS = _field_defaults(SftpSettings)
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 
 
-def _read_env(env: Mapping[str, str], spec: _EnvField) -> object:
+def _read_env(env: Mapping[str, str], spec: _EnvSpec, default: object) -> object:
     raw = env.get(spec.key)
     if raw is None or raw == "":
-        return spec.default
+        return default
     if spec.kind == "str":
         return raw
     if spec.kind == "int":
@@ -270,25 +296,3 @@ def _resolve_dir(env: Mapping[str, str], key: str, default: Path) -> Path:
         return default
     path = Path(raw.strip())
     return path if path.is_absolute() else PROJECT_ROOT / path
-
-
-# ---- 进程内单例：cli 校验后显式注入，保证全链路读到同一份配置 ----
-_SETTINGS_CACHE: Optional[Settings] = None
-
-
-def get_settings() -> Settings:
-    global _SETTINGS_CACHE
-    if _SETTINGS_CACHE is None:
-        _SETTINGS_CACHE = Settings.from_env()
-    return _SETTINGS_CACHE
-
-
-def use_settings(settings: Settings) -> None:
-    """由 cli.main() 在校验通过后注入；测试也可直接注入。"""
-    global _SETTINGS_CACHE
-    _SETTINGS_CACHE = settings
-
-
-def reset_settings() -> None:
-    global _SETTINGS_CACHE
-    _SETTINGS_CACHE = None

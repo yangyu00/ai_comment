@@ -1,7 +1,7 @@
 """统一 CLI：配置加载 → 校验 → 调度 / 单次执行 / 清理 / 自检。
 
-启动顺序固定为 configure_logging → apply_env_file → Settings.from_env → validate
-→ use_settings，保证所有模块读到的是同一份已校验配置。
+启动顺序固定为 configure_logging → apply_env_file → Settings.from_env → validate；
+配置实例由 run() 显式下传，不再有进程内全局单例。
 退出码：0 成功；2 配置错误（含非法日期）；3 运行/启动失败（带完整异常日志）。
 """
 
@@ -14,16 +14,21 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .dotenv import apply_env_file
-from .logging_conf import configure_logging
-from .retention import cleanup
-from .settings import ConfigurationError, Settings, use_settings
+from .config.env import apply_env_file
+from .config.settings import ConfigurationError, Settings
+from .runtime import lock as file_lock
+from .runtime.logging_conf import configure_logging
+from .runtime.retention import cleanup
+from .runtime.scheduler import SequentialTaskScheduler, schedule_at
 
 logger = logging.getLogger(__name__)
 
 TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 
-# 进程内跨日互斥：上一批次尚未结束时，不创建重叠批次
+DAILY_CYCLE_SECONDS = 24 * 3600
+FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
+
+# 进程内跨日互斥（跨进程互斥另见 runtime.lock）
 _DAILY_LOCK = asyncio.Lock()
 
 
@@ -64,8 +69,9 @@ def parse_trigger_date(raw: str) -> datetime:
 
 
 def _task_pipeline(settings: Settings, trigger_time: datetime):
-    from ai_comment.tasks.ai_comment import ai_comment
-    from ai_comment.tasks.sftp_service import sftp_get, sftp_put
+    from ai_comment.pipeline.fetch import sftp_get
+    from ai_comment.pipeline.generate import ai_comment
+    from ai_comment.pipeline.upload import sftp_put
 
     cfg = settings.transport_config(trigger_time)
     return [
@@ -77,34 +83,45 @@ def _task_pipeline(settings: Settings, trigger_time: datetime):
 
 async def run_pipeline(settings: Settings, trigger_time: datetime, spec: int = 0) -> None:
     """单次执行：按 spec 裁剪流水线，交给顺序调度器同步执行（失败上抛）。"""
-    from ai_comment.tools.scheduler import SequentialTaskScheduler
-
     scheduler = SequentialTaskScheduler()
     tasks = _task_pipeline(settings, trigger_time)
     if spec:
         tasks = [tasks[spec - 1]]
     scheduler.create_batch(tasks=tasks, trigger_time=trigger_time)
-    await scheduler.start_sync()
+    await scheduler.run()
 
 
 async def run_daily(settings: Settings) -> None:
-    """常驻每日调度，复用 @schedule_at 的每天 / 每月触发语义。"""
-    from ai_comment.tools.scheduler import SequentialTaskScheduler, schedule_at
+    """常驻每日调度：跨进程互斥、每日清理、超期兜底。"""
 
     async def _cycle():
         if _DAILY_LOCK.locked():
             logger.error("上一批次尚未结束，跳过本次调度（避免批次重叠与重复回传）")
             return
         async with _DAILY_LOCK:
-            trigger_time = settings.trigger_time(datetime.now())
-            scheduler = SequentialTaskScheduler()
-            scheduler.create_batch(
-                tasks=_task_pipeline(settings, trigger_time),
-                trigger_time=trigger_time,
-            )
-            # 超期兜底：与 sftp_get 最大轮询时长一致，避免批次永久挂起
-            max_seconds = settings.interval_seconds * max(1, settings.retry_times)
-            await asyncio.wait_for(scheduler.start_async(), timeout=max_seconds)
+            fd = await asyncio.to_thread(file_lock.acquire, settings.lock_path())
+            if fd is None:
+                logger.error("另一实例持有批次锁，跳过本次调度（避免重复回传）")
+                return
+            try:
+                trigger_time = settings.trigger_time(datetime.now())
+                scheduler = SequentialTaskScheduler()
+                scheduler.create_batch(
+                    tasks=_task_pipeline(settings, trigger_time),
+                    trigger_time=trigger_time,
+                )
+                # 上限 = 等待触发 + 轮询总时长 + 余量，且给下一次唤起留出空档
+                budget = (settings.delay_second
+                          + settings.interval_seconds * max(1, settings.retry_times))
+                max_seconds = min(budget + FINISH_MARGIN_SECONDS,
+                                  DAILY_CYCLE_SECONDS - FINISH_MARGIN_SECONDS)
+                await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
+            finally:
+                try:
+                    await asyncio.to_thread(cleanup, settings)  # 常驻也每日清理
+                except Exception as exc:
+                    logger.warning("常驻清理失败: %s", exc)
+                await asyncio.to_thread(file_lock.release, fd)
 
     decorated = schedule_at(
         hour=settings.update_hour,
@@ -127,7 +144,6 @@ async def run(settings: Settings, args: argparse.Namespace) -> None:
         return
 
     settings.ensure_directories()
-    # 常驻与单次启动前各自动清理一次；--check 无副作用，--cleanup-only 复用同一次
     await asyncio.to_thread(cleanup, settings)
 
     if args.cleanup_only:
@@ -160,9 +176,6 @@ def main(argv: list | None = None) -> int:
     except (ConfigurationError, ValueError) as exc:
         print(f"配置错误: {exc}", file=sys.stderr)
         return 2
-
-    # 唯一配置实例：校验通过后注入，模型客户端等缺省路径与 CLI 完全一致
-    use_settings(settings)
 
     try:
         asyncio.run(run(settings, args))

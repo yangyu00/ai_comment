@@ -56,7 +56,6 @@ class ModelClient:
                     payload = await response.json()
                 return payload["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError, ValueError) as exc:
-                # 返回结构异常，重试无意义，直接降级
                 logger.error("模型返回结构异常（第 %d 次）: %s", attempt, exc)
                 return ""
             except (asyncio.TimeoutError, TimeoutError):

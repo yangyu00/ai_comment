@@ -6,12 +6,13 @@ import csv
 import unittest
 from pathlib import Path
 
-from ai_comment.models import (
+from ai_comment.config.settings import Settings
+from ai_comment.contract.columns import (
     INPUT_COLUMNS, OUTPUT_COLUMNS, OUTPUT_FIELDS,
-    TYPE_ID_PACKAGES, normalize_null, parse_comment,
+    normalize_null, parse_comment,
 )
-from ai_comment.prompts.base_template.base_qa_io import QaOutputBase
-from ai_comment.settings import Settings
+from ai_comment.contract.render import QaOutputBase
+from ai_comment.prompts.ai01.prompt import QaInput
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_SAMPLE = ROOT / "io_samples" / "F0921920251221000000.csv"
@@ -32,7 +33,6 @@ class ContractTest(unittest.TestCase):
         self.assertNotEqual(rows[0][0], "数据日期")
         self.assertEqual(normalize_null(rows[0][18]), "")   # \N 归一化
         self.assertEqual(rows[0][19], "1")
-        self.assertIn(rows[0][19], TYPE_ID_PACKAGES)
 
     def test_output_twenty_columns_and_transparent_fields(self):
         src = read_tsv(INPUT_SAMPLE)[0]
@@ -40,10 +40,8 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(len(out), 20)
         self.assertEqual(len(OUTPUT_COLUMNS), 20)
         self.assertEqual(INPUT_COLUMNS, OUTPUT_COLUMNS)
-        # 除评语列外全部原样透传
         for idx in list(range(18)) + [19]:
             self.assertEqual(out[idx], src[idx])
-        self.assertEqual(out[19], "1")
 
     def test_comment_column_is_three_section_json(self):
         out = read_tsv(OUTPUT_SAMPLE)[0]
@@ -56,26 +54,30 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(parse_comment("not-json"), {})
 
     def test_output_fields_match_qa_output_base(self):
-        # QaOutputBase.__str__ 的属性顺序与契约常量一致（顺序即下游解析口径）
         self.assertEqual(len(OUTPUT_FIELDS), 20)
-        from ai_comment.prompts.ai01.prompt import QaInput, QaOutput
         row = read_tsv(INPUT_SAMPLE)[0]
-        out = QaOutput(QaInput(*row))
+        out = QaOutputBase(QaInput(*row))
         rendered = str(out).split("\t")
         self.assertEqual(len(rendered), len(OUTPUT_FIELDS))
         self.assertEqual(rendered[0], row[0])
         self.assertEqual(rendered[19], row[19])
-        # 顺序断言：逐字段赋唯一值，确认渲染顺序严格等于单一契约来源
         for i, field in enumerate(OUTPUT_FIELDS):
             setattr(out, field, f"v{i}")
         self.assertEqual(str(out).split("\t"), [f"v{i}" for i in range(20)])
 
     def test_settings_filename_contract(self):
         from datetime import datetime
-        s = Settings()
+        s = Settings.default()
         dt = datetime(2025, 12, 21)
         self.assertEqual(s.input_filename(dt), INPUT_SAMPLE.name)
         self.assertEqual(s.output_filename(dt), OUTPUT_SAMPLE.name)
+
+    def test_null_tokens_are_normalized_consistently(self):
+        for token in ("\\N", "NULL", "null"):
+            with self.subTest(token=token):
+                self.assertEqual(normalize_null(token), "")
+        self.assertEqual(normalize_null(""), "")
+        self.assertEqual(normalize_null("聊城"), "聊城")
 
 
 if __name__ == "__main__":

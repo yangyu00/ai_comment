@@ -1,6 +1,6 @@
-"""SFTP 取数与回传：同步 paramiko 调用统一放到线程池，避免阻塞事件循环。
+"""阶段 0：等待触发时间后拉取远端输入文件（原子下载）。
 
-取数轮询耗尽、回传失败都上抛异常，由调度器转为批次失败与非零退出码。
+同步 paramiko 调用统一放到线程池；连接与信道均有超时，不会无限挂起。
 """
 
 from __future__ import annotations
@@ -10,6 +10,9 @@ import logging
 import os
 from datetime import datetime
 
+from ai_comment.clients import sftp_client
+from .atomic_io import atomic_download
+
 logger = logging.getLogger(__name__)
 
 
@@ -17,41 +20,14 @@ class SftpFetchError(RuntimeError):
     """远端输入文件在重试次数内不可用。"""
 
 
-class SftpUploadError(RuntimeError):
-    """本地结果文件缺失或回传失败。"""
-
-
-def _connect(config):
-    import paramiko  # 惰性导入：离线测试不依赖 SSH 栈
-
-    ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    ssh.connect(config["SFTP_HOSTNAME"], config["SFTP_PORT"],
-                config["SFTP_USERNAME"], config["SFTP_PASSWORD"])
-    return ssh
+def _input_ready(local_path: str) -> bool:
+    return os.path.exists(local_path) and os.path.getsize(local_path) > 0
 
 
 def _fetch_once(config, remote_path: str, local_path: str) -> None:
-    ssh = _connect(config)
+    ssh = sftp_client.connect(config)
     try:
-        sftp = ssh.open_sftp()
-        try:
-            sftp.stat(remote_path)  # 远端文件不存在时 raise IOError
-            sftp.get(remote_path, local_path)
-        finally:
-            sftp.close()
-    finally:
-        ssh.close()
-
-
-def _upload_once(config, local_path: str, remote_path: str) -> None:
-    ssh = _connect(config)
-    try:
-        sftp = ssh.open_sftp()
-        try:
-            sftp.put(local_path, remote_path)
-        finally:
-            sftp.close()
+        atomic_download(lambda part: sftp_client.fetch(ssh, remote_path, part), local_path)
     finally:
         ssh.close()
 
@@ -72,7 +48,7 @@ async def sftp_get(config):
                         trigger_time.strftime("%Y-%m-%d %H:%M:%S"), wait_seconds)
             await asyncio.sleep(wait_seconds)
 
-        if not os.path.exists(local_path) or os.path.getsize(local_path) == 0:
+        if not _input_ready(local_path):
             logger.info("待处理文件未存在本地，尝试从远端拉取，远端路径: %s", remote_path)
             try:
                 await asyncio.to_thread(_fetch_once, config, remote_path, local_path)
@@ -81,7 +57,7 @@ async def sftp_get(config):
             except Exception as exc:
                 logger.warning("SFTP 拉取异常（第 %d/%d 次）: %s", attempt, retry_times, exc)
 
-        if os.path.exists(local_path) and os.path.getsize(local_path) > 0:
+        if _input_ready(local_path):
             logger.info("现本地存在待处理文件，本地路径: %s", local_path)
             return
 
@@ -90,16 +66,3 @@ async def sftp_get(config):
             await asyncio.sleep(interval_seconds)
 
     raise SftpFetchError(f"远端输入文件在 {retry_times} 次轮询后仍不可用: {remote_path}")
-
-
-async def sftp_put(config):
-    local_path = config["OUTPUT_PATH"]
-    remote_path = config["REMOTE_OUTPUT_PATH"]
-
-    if not os.path.exists(local_path) or os.path.getsize(local_path) == 0:
-        raise SftpUploadError(f"本地结果文件不存在或为空，拒绝回传: {local_path}")
-    try:
-        await asyncio.to_thread(_upload_once, config, local_path, remote_path)
-    except Exception as exc:
-        raise SftpUploadError(f"SFTP 回传失败: {exc}") from exc
-    logger.info("传输 %s 完成", local_path)

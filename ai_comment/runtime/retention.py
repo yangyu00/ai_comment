@@ -1,10 +1,10 @@
 """保留期清理：本地输入 / 输出产物与中断残留，保证磁盘有界。
 
 - 命中文件名契约的文件按「文件名内 8 位日期」判断是否过期，不依赖 mtime；
-- 匹配正则由 Settings 的命名契约动态生成，改前缀/后缀后旧产物仍会被清理；
-- .part / .tmp 中断残留一并清理（与流水线的原子写配套）；
-- AC_RETENTION_DRY_RUN=true 时只返回候选清单，不删除任何文件；
-- 清理入口为 --cleanup-only 与 run.sh cleanup；常驻/单次启动前由 cli.run 自动执行一次。
+- 匹配正则由 Settings 的命名契约动态生成；
+- .part / .tmp 中断残留一并清理，但默认只清理超过 1 小时的（避免误删另一实例
+  正在写的半成品）；tmp_max_age_seconds=0 表示不做年龄保护；
+- 常驻模式由 cli.run_daily 每日唤起一次，启动前与 --cleanup-only 也各执行一次。
 """
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 TMP_SUFFIXES = (".part", ".tmp")
+TMP_MAX_AGE_SECONDS = 3600
 
 
 def _patterns(settings):
-    """按当前命名契约编译输入 / 输出产物正则。"""
     suffix = re.escape(settings.file_main_suffix)
     return (
         re.compile(rf"^{re.escape(settings.input_prefix)}(\d{{8}})\d{{6}}\.{suffix}$"),
@@ -36,7 +36,8 @@ def _is_expired(name: str, patterns, cutoff: str) -> bool:
     return False
 
 
-def cleanup(settings, now: datetime | None = None) -> dict:
+def cleanup(settings, now: datetime | None = None,
+            tmp_max_age_seconds: float = TMP_MAX_AGE_SECONDS) -> dict:
     """执行一次本地清理，返回 removed / candidates / dry_run。"""
     now = now or datetime.now()
     cutoff = (now - timedelta(days=settings.retention_days)).strftime("%Y%m%d")
@@ -50,7 +51,12 @@ def cleanup(settings, now: datetime | None = None) -> dict:
         for path in directory.iterdir():
             if not path.is_file():
                 continue
-            if path.name.endswith(TMP_SUFFIXES) or _is_expired(path.name, patterns, cutoff):
+            if path.name.endswith(TMP_SUFFIXES):
+                age = now.timestamp() - path.stat().st_mtime
+                if tmp_max_age_seconds > 0 and age < tmp_max_age_seconds:
+                    continue
+                candidates.append(path)
+            elif _is_expired(path.name, patterns, cutoff):
                 candidates.append(path)
 
     if settings.retention_dry_run:

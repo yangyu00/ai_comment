@@ -1,0 +1,111 @@
+"""顺序任务调度器与每日定时装饰器。
+
+- 批次按触发时间排序，逐个顺序执行；任一任务失败即中止并抛 BatchFailedError；
+- 没有状态机、注册表与查询接口：常驻互斥由 runtime.lock 承担，失败可观测由 CLI 承担。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import calendar
+import functools
+import heapq
+import inspect
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Callable, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class BatchFailedError(RuntimeError):
+    """批次中某任务失败，携带原始异常便于上层日志记录。"""
+
+    def __init__(self, trigger_date: str, cause: BaseException):
+        super().__init__(f"批次 {trigger_date} 执行失败: {cause}")
+        self.trigger_date = trigger_date
+        self.cause = cause
+
+
+@dataclass(order=True)
+class ScheduledBatch:
+    trigger_time: datetime
+    tasks: tuple = field(compare=False)
+
+
+class SequentialTaskScheduler:
+    """顺序执行的任务调度器（最小堆按触发时间排序）。"""
+
+    def __init__(self):
+        self._batches: list[ScheduledBatch] = []
+
+    def create_batch(self, tasks, trigger_time: datetime) -> None:
+        heapq.heappush(self._batches, ScheduledBatch(trigger_time, tuple(tasks)))
+        logger.info("新的批任务已于 %s 创建", trigger_time.strftime("%Y-%m-%d %H:%M:%S"))
+
+    async def run(self) -> None:
+        """逐个批次顺序执行，失败即上抛。"""
+        while self._batches:
+            await self._execute_batch(heapq.heappop(self._batches))
+
+    async def _execute_batch(self, batch: ScheduledBatch) -> None:
+        trigger_date = batch.trigger_time.strftime("%Y-%m-%d")
+        logger.info("开始执行批次 %s 任务", trigger_date)
+        for i, (func, args, kwargs) in enumerate(batch.tasks):
+            logger.info("执行 %s 任务 %d/%d: %s",
+                        trigger_date, i + 1, len(batch.tasks), func.__name__)
+            try:
+                await func(*args, **kwargs)
+                logger.info("任务完成: %s", func.__name__)
+            except Exception as exc:
+                logger.error("任务失败: %s，批次 %s 终止", exc, trigger_date)
+                raise BatchFailedError(trigger_date, exc) from exc
+        logger.info("批次 %s 执行完成：成功 %d", trigger_date, len(batch.tasks))
+
+
+def schedule_at(hour: int, minute: int = 0, second: int = 0,
+                day_of_month: Optional[int] = None):
+    """异步定时任务装饰器：每天或每月特定日唤起，异常上抛不吞没。"""
+
+    def decorator(func: Callable):
+        if not inspect.iscoroutinefunction(func):
+            raise TypeError(f"{func.__name__} 必须是异步函数(async def)")
+
+        @functools.wraps(func)
+        async def wrapper(*args, **kwargs):
+            while True:
+                now = datetime.now()
+                logger.info(" ===================== %s ===================== ",
+                            now.strftime("%Y-%m-%d %H:%M:%S"))
+                if day_of_month is None:
+                    next_run = datetime(now.year, now.month, now.day, hour, minute, second)
+                    if now >= next_run:
+                        next_run += timedelta(days=1)
+                else:
+                    def get_valid_day(year: int, month: int, target_day: int) -> int:
+                        _, last_day = calendar.monthrange(year, month)
+                        return min(target_day, last_day)
+
+                    valid_day = get_valid_day(now.year, now.month, day_of_month)
+                    next_run = datetime(now.year, now.month, valid_day, hour, minute, second)
+                    if now >= next_run:
+                        next_year = now.year + 1 if now.month == 12 else now.year
+                        next_month = 1 if now.month == 12 else now.month + 1
+                        next_valid_day = get_valid_day(next_year, next_month, day_of_month)
+                        next_run = datetime(next_year, next_month, next_valid_day,
+                                            hour, minute, second)
+
+                wait_seconds = (next_run - now).total_seconds()
+                if wait_seconds > 0:
+                    await asyncio.sleep(wait_seconds)
+
+                try:
+                    await func(*args, **kwargs)
+                except Exception as exc:
+                    logger.exception("定时任务执行失败: %s", exc)
+                    raise
+
+        return wrapper
+
+    return decorator

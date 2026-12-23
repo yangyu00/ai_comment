@@ -1,4 +1,4 @@
-"""保留期清理：dry-run、过期产物与中断残留（离线，临时目录）。"""
+"""保留期清理：dry-run、过期产物、中断残留与活跃文件保护（离线，临时目录）。"""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from ai_comment.retention import cleanup
-from ai_comment.settings import Settings
+from ai_comment.config.settings import Settings
+from ai_comment.runtime.retention import TMP_MAX_AGE_SECONDS, cleanup
 
 
 class RetentionTest(unittest.TestCase):
@@ -39,23 +39,33 @@ class RetentionTest(unittest.TestCase):
 
     def test_dry_run_lists_but_keeps(self):
         self._seed()
-        result = cleanup(self.settings, now=self.now)
+        result = cleanup(self.settings, now=self.now, tmp_max_age_seconds=0)
         self.assertTrue(result["dry_run"])
-        self.assertEqual(len(result["candidates"]), 2)   # 过期输入 + .tmp 残留
+        self.assertEqual(len(result["candidates"]), 2)
         self.assertEqual(result["removed"], [])
         self.assertTrue((self.inbox / "F0921920200101000000.csv").exists())
 
     def test_cleanup_removes_only_expired_and_residual(self):
         self._seed()
-        result = cleanup(replace(self.settings, retention_dry_run=False), now=self.now)
+        result = cleanup(replace(self.settings, retention_dry_run=False),
+                         now=self.now, tmp_max_age_seconds=0)
         self.assertEqual(len(result["removed"]), 2)
         self.assertFalse((self.inbox / "F0921920200101000000.csv").exists())
         self.assertFalse((self.output / "result.csv.tmp").exists())
         self.assertTrue((self.inbox / "F0921920251221000000.csv").exists())
         self.assertTrue((self.output / "WA028520251221000000.csv").exists())
 
+    def test_active_part_is_protected_by_age(self):
+        """默认不删刚创建的 .part/.tmp，避免误删另一实例正在写的半成品。"""
+        self._seed()
+        result = cleanup(replace(self.settings, retention_dry_run=False), now=self.now)
+        self.assertEqual(len(result["removed"]), 1)   # 只有过期输入
+        self.assertTrue((self.output / "result.csv.tmp").exists())
+        self.assertEqual(TMP_MAX_AGE_SECONDS, 3600)
+
     def test_missing_directories_are_safe(self):
-        result = cleanup(replace(self.settings, local_input_dir=self.root / "missing"), now=self.now)
+        result = cleanup(replace(self.settings, local_input_dir=self.root / "missing"),
+                         now=self.now, tmp_max_age_seconds=0)
         self.assertEqual(result["candidates"], [])
 
     def test_custom_naming_contract_is_honored(self):
@@ -65,7 +75,7 @@ class RetentionTest(unittest.TestCase):
         (self.inbox / "X20200101000000.dat").write_text("old", encoding="utf-8")
         (self.output / "Y20200101000000.dat").write_text("old", encoding="utf-8")
         (self.inbox / "F0921920200101000000.csv").write_text("legacy", encoding="utf-8")
-        result = cleanup(custom, now=self.now)
+        result = cleanup(custom, now=self.now, tmp_max_age_seconds=0)
         self.assertEqual(len(result["removed"]), 2)
         self.assertFalse((self.inbox / "X20200101000000.dat").exists())
         self.assertFalse((self.output / "Y20200101000000.dat").exists())

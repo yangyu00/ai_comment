@@ -1,13 +1,12 @@
-"""集中配置：默认值、环境变量覆盖、校验与路径工厂（离线）。"""
+"""集中配置：默认值、环境变量覆盖、校验、路径工厂与默认值单源（离线）。"""
 
 from __future__ import annotations
 
 import unittest
 from datetime import datetime
 
-from ai_comment.settings import (
-    DEFAULT_TYPE_IDS, ConfigurationError, Settings,
-)
+from ai_comment.config import settings as sm
+from ai_comment.config.settings import DEFAULT_TYPE_IDS, ConfigurationError, Settings
 
 FULL_ENV = {
     "AC_SFTP_HOST": "sftp.example",
@@ -21,7 +20,7 @@ FULL_ENV = {
 
 class SettingsTest(unittest.TestCase):
     def test_defaults_and_paths(self):
-        s = Settings()
+        s = Settings.default()
         self.assertEqual((s.update_hour, s.update_minute, s.update_second), (17, 55, 0))
         self.assertEqual(s.batch_size, 12)
         self.assertEqual(s.type_ids, DEFAULT_TYPE_IDS)
@@ -33,6 +32,22 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(s.file_inner_time_str(dt), "20251221000000")
         self.assertTrue(s.remote_input_path(dt).endswith("/F0921920251221000000.csv"))
         self.assertTrue(s.remote_output_path(dt).endswith("/WA028520251221000000.csv"))
+        self.assertEqual(s.lock_path().name, ".batch.lock")
+
+    def test_direct_construction_matches_from_env(self):
+        """dataclass 默认值与生产构造路径同源，杜绝双份默认值漂移。"""
+        self.assertEqual(Settings(), Settings.default())
+        self.assertEqual(Settings(), Settings.from_env({}))
+
+    def test_declaration_table_has_no_duplicate_defaults(self):
+        """声明表只描述键名与类型；默认值全部由 dataclass 派生。"""
+        for table, derived in ((sm._SETTINGS_FIELDS, sm._SETTINGS_DEFAULTS),
+                               (sm._MODEL_FIELDS, sm._MODEL_DEFAULTS),
+                               (sm._SFTP_FIELDS, sm._SFTP_DEFAULTS)):
+            for spec in table:
+                with self.subTest(spec=spec.key):
+                    self.assertIn(spec.attr, derived)
+                    self.assertFalse(hasattr(spec, "default"))
 
     def test_from_env_overrides_and_transport_config(self):
         s = Settings.from_env({
@@ -65,18 +80,18 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(cfg["REMOTE_INPUT_PATH"], s.remote_input_path(datetime(2025, 12, 21)))
         self.assertEqual(cfg["REMOTE_OUTPUT_PATH"], s.remote_output_path(datetime(2025, 12, 21)))
 
-    def test_trigger_time_matches_legacy_math(self):
+    def test_trigger_time(self):
         s = Settings.from_env(FULL_ENV)
-        got = s.trigger_time(datetime(2025, 12, 21, 9, 30))
-        self.assertEqual(got, datetime(2025, 12, 21, 18, 0, 0))
+        self.assertEqual(s.trigger_time(datetime(2025, 12, 21, 9, 30)),
+                         datetime(2025, 12, 21, 18, 0, 0))
 
     def test_validate_requires_six_credentials(self):
         with self.assertRaises(ConfigurationError) as ctx:
-            Settings().validate()
+            Settings.default().validate()
         self.assertIn("AC_SFTP_HOST", str(ctx.exception))
         self.assertIn("AC_MODEL_KEY", str(ctx.exception))
-        Settings.from_env(FULL_ENV).validate()          # 全凭据通过
-        Settings().validate(strict=False)               # 清理 / 自检模式通过
+        Settings.from_env(FULL_ENV).validate()
+        Settings.default().validate(strict=False)
 
     def test_validate_ranges(self):
         cases = [
@@ -89,9 +104,8 @@ class SettingsTest(unittest.TestCase):
         ]
         for extra in cases:
             with self.subTest(extra=extra):
-                s = Settings.from_env({**FULL_ENV, **extra})
                 with self.assertRaises(ConfigurationError):
-                    s.validate()
+                    Settings.from_env({**FULL_ENV, **extra}).validate()
 
     def test_day_of_month_and_dir_resolution(self):
         s = Settings.from_env({**FULL_ENV, "AC_UPDATE_DAY_OF_MONTH": "31"})

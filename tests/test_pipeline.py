@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ai_comment.cli import run_pipeline
-from ai_comment.settings import Settings
-from ai_comment.tools.scheduler import BatchFailedError
+from ai_comment.config.settings import Settings
+from ai_comment.runtime.scheduler import BatchFailedError
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_SAMPLE = ROOT / "io_samples" / "F0921920251221000000.csv"
@@ -38,16 +38,16 @@ class PipelineOfflineTest(unittest.TestCase):
         output.mkdir()
         return Settings(local_input_dir=inbox, local_output_dir=output)
 
+    def _run_spec2(self, settings, trigger=datetime(2025, 12, 21)):
+        import ai_comment.pipeline.generate as analyzer
+        with patch.object(analyzer, "async_llm_batch_queries", _fake_batch):
+            asyncio.run(run_pipeline(settings, trigger, spec=2))
+
     def test_spec2_generates_detail_file(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            settings = self._settings(root)
+            settings = self._settings(Path(tmp))
             (settings.local_input_dir / INPUT_SAMPLE.name).write_bytes(INPUT_SAMPLE.read_bytes())
-            trigger = datetime(2025, 12, 21)
-
-            import ai_comment.tasks.ai_comment as analyzer
-            with patch.object(analyzer, "async_llm_batch_queries", _fake_batch):
-                asyncio.run(run_pipeline(settings, trigger, spec=2))
+            self._run_spec2(settings)
 
             result_path = settings.local_output_dir / "WA028520251221000000.csv"
             self.assertTrue(result_path.exists())
@@ -70,6 +70,28 @@ class PipelineOfflineTest(unittest.TestCase):
             self.assertFalse(
                 (settings.local_output_dir / "WA028520251221000000.csv.part").exists()
             )
+
+    def test_null_markers_never_become_nan(self):
+        """读取层按契约归一化空值，透传字段不再出现 pandas 的 'nan'。"""
+        base = [
+            "2025-12-21", "17", "聊城", "9", "东阿", "S", "厅", "q1",
+            "0", "230/2531", "0", "121/2531", "0", "267/2531",
+            "0", "52/2531", "0", "140/2531", "\\N", "1",
+        ]
+        for token in ("NULL", "null", "\\N", ""):
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
+                settings = self._settings(Path(tmp))
+                row = list(base)
+                row[2] = token   # 地市名称：契约要求"原样透传/空值归一"
+                (settings.local_input_dir / "F0921920251221000000.csv").write_text(
+                    "\t".join(row) + "\n", encoding="utf-8")
+                self._run_spec2(settings)
+                result = settings.local_output_dir / "WA028520251221000000.csv"
+                out = list(csv.reader(result.open(encoding="utf-8"), delimiter="\t"))[0]
+                self.assertEqual(len(out), 20)
+                self.assertEqual(out[2], "")
+                self.assertNotIn("nan", out)
+                self.assertEqual(json.loads(out[18])["title1"], "能力定位")
 
 
 if __name__ == "__main__":

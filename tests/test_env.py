@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ai_comment.dotenv import apply_env_file, parse_env_file
+from ai_comment.config.env import DEFAULT_ENV_PATH, apply_env_file, parse_env_file
+from ai_comment.config.settings import PROJECT_ROOT
 
 
 class DotenvTest(unittest.TestCase):
@@ -28,6 +29,10 @@ class DotenvTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_default_path_follows_project_root(self):
+        self.assertEqual(DEFAULT_ENV_PATH, PROJECT_ROOT / ".env")
+        self.assertEqual(PROJECT_ROOT, Path.cwd())
 
     def test_parse_rules(self):
         data = parse_env_file(self.path)

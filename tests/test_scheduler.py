@@ -6,7 +6,7 @@ import asyncio
 import unittest
 from datetime import datetime
 
-from ai_comment.tools.scheduler import BatchFailedError, SequentialTaskScheduler, schedule_at
+from ai_comment.runtime.scheduler import BatchFailedError, SequentialTaskScheduler, schedule_at
 
 
 class SequentialSchedulerTest(unittest.TestCase):
@@ -22,8 +22,21 @@ class SequentialSchedulerTest(unittest.TestCase):
             tasks=[(one, ("a",), {}), (one, ("b",), {}), (one, ("c",), {})],
             trigger_time=datetime(2025, 12, 21, 18, 0),
         )
-        asyncio.run(scheduler.start_sync())
+        asyncio.run(scheduler.run())
         self.assertEqual(calls, ["a", "b", "c"])
+        self.assertEqual(scheduler._batches, [])
+
+    def test_batches_are_sorted_by_trigger_time(self):
+        calls = []
+
+        async def one(tag):
+            calls.append(tag)
+
+        scheduler = SequentialTaskScheduler()
+        scheduler.create_batch([(one, ("later",), {})], datetime(2025, 12, 22))
+        scheduler.create_batch([(one, ("earlier",), {})], datetime(2025, 12, 21))
+        asyncio.run(scheduler.run())
+        self.assertEqual(calls, ["earlier", "later"])
 
     def test_failure_stops_batch_and_raises(self):
         calls = []
@@ -40,12 +53,12 @@ class SequentialSchedulerTest(unittest.TestCase):
             trigger_time=datetime(2025, 12, 21, 18, 0),
         )
         with self.assertRaises(BatchFailedError) as ctx:
-            asyncio.run(scheduler.start_sync())
+            asyncio.run(scheduler.run())
         self.assertIsInstance(ctx.exception.cause, RuntimeError)
+        self.assertEqual(ctx.exception.trigger_date, "2025-12-21")
         self.assertEqual(calls, ["a"])
-        self.assertEqual(scheduler.get_batch_status("2025-12-21"), {"status": "not_found"})
 
-    def test_start_async_is_awaitable(self):
+    def test_run_is_awaitable_and_waits(self):
         done = []
 
         async def slow():
@@ -55,7 +68,7 @@ class SequentialSchedulerTest(unittest.TestCase):
         async def go():
             scheduler = SequentialTaskScheduler()
             scheduler.create_batch([(slow, (), {})], datetime(2025, 12, 21))
-            await scheduler.start_async()
+            await scheduler.run()
             return bool(done)
 
         self.assertTrue(asyncio.run(go()))

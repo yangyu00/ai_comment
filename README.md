@@ -4,27 +4,24 @@
 
 一句话链路：SFTP 当天唯一 `F09219` 文件 → 逐条大模型生成三段式评语 → `WA0285` 明细并立即回传。触发时间由 `AC_UPDATE_HOUR:AC_UPDATE_MINUTE` + `AC_DELAY_SECOND` 决定（默认 17:55 唤起、18:00 触发）。
 
-
 ---
 
 ## 1. 工程化现状总览
 
 | 项 | 现状 |
 | --- | --- |
-| 配置 | `settings.py` 声明表统一读 `AC_*`；`cli.main()` 校验后 `use_settings()` 注入唯一实例；`transport_config()` 只含任务侧实际读取的键（含已解析好的四个路径） |
-| 依赖 | `requirements.txt` 为唯一事实源，`pyproject.toml` 用动态依赖读取它；容器镜像只装依赖 |
-| 包结构 | 全部 `ai_comment.*` 绝对包导入，无 `sys.path` hack；`__init__.py` / `__main__.py` 齐全 |
-| 兼容层 | `config.py` 改为惰性投影，仅在旧脚本显式访问字典时由当前 `Settings` 生成，导入不触发配置加载 |
-| 日志 | `logging_conf.py` 全项目唯一格式定义处，异常路径输出完整 traceback |
-| 入口 | `python -m ai_comment` 统一 CLI（`--once` / `--spec` / `--cleanup-only` / `--check` / `--log-level` / `--env-file` / `--no-env-file`）；退出码 0 成功、2 配置错、3 运行失败 |
-| .env 加载 | `dotenv.py`（标准库，支持注释 / export / 引号，进程环境变量优先，不打印值） |
-| 容器 | `Dockerfile`（python:3.12-slim + tzdata + 非 root + `TZ=Asia/Shanghai`）、`run.sh`、`how_to_run.txt`；**官方部署口径为挂载整个项目到 `/app`** |
-| 一键脚本 | `run.sh`：`schedule/once/cleanup/test/shell/logs/stop/help`，DETACH、启动自检、日志归档与轮转、restart policy |
-| 测试 | `tests/` 10 个文件 43 项全离线 unittest，含注入假模型客户端的全链路回归 |
-| 样例契约 | `io_samples/` 输入输出对照样例；`models.py` 固定 20 列契约常量 |
-| 磁盘有界 | `retention.py` 按文件名日期清理过期产物与 `.part/.tmp` 残留（规则随命名契约参数化）；启动前自动执行，容器日志另有轮转 |
-| 失败可观测 | 任务异常上抛 → `BatchFailedError` → CLI 非零退出码 + traceback；结果行数校验、原子写、批次互斥与超期兜底 |
-| 凭据安全 | 源码零明文；必填缺失以退出码 2 显式报错，不静默启动 |
+| 分层 | `config / contract / pipeline / prompts / runtime / clients` 六层，依赖单向，无 `sys.path` hack |
+| 配置 | `Settings` 的 dataclass 字段默认值是**唯一**默认值源；声明表只写键名与类型；无进程内全局单例，实例由 `cli` 显式下传 |
+| 项目根 | 启动工作目录（`Path.cwd()`）；容器 `-w /app`，裸机在项目根运行，不再由包文件位置推导 |
+| 依赖 | `requirements.txt` 为唯一事实源，带主版本上界；`pyproject.toml` 动态依赖读取它；容器镜像只装依赖 |
+| 数据契约 | `contract/columns.py` 固定 20 列顺序，`contract/render.py` 唯一渲染/解析处 |
+| 提示词 | 静态注册 + `RatingRules` 阈值表驱动，ai01/ai02 只保留阈值与身份标识，无按路径动态导入 |
+| 原子性 | 输入 `.part` 原子下载、输出 `.part` 原子写，异常均清理半成品 |
+| 客户端 | `clients/` 集中外部 IO；paramiko 连接/信道带超时，aiohttp 整批次复用会话 |
+| 调度 | `runtime/scheduler.py` 顺序调度；进程内 `asyncio.Lock` + 跨进程 `fcntl` 文件锁双重互斥 |
+| 磁盘有界 | `retention.cleanup()` 启动前、常驻每日批次结束后各执行一次；活跃 `.part/.tmp` 有 1 小时保护 |
+| 日志与退出码 | `runtime/logging_conf.py` 唯一格式定义处；0 成功、2 配置错、3 运行失败（带 traceback） |
+| 测试 | `tests/` 12 个文件 73 项全离线 unittest，含注入假模型客户端的全链路回归 |
 
 ---
 
@@ -36,7 +33,7 @@
 {"title1": "能力定位", "content1": "...", "title2": "关键数据", "content2": "...", "title3": "训练建议", "content3": "..."}
 ```
 
-评级口径内置在 `ai_comment/prompts/ai01/prompt.py`（营业员）与 `ai02/prompt.py`（单厅/多厅店总）的 `QaInput` 中：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异在阈值：ai01 销售 30/50/90、转型 30/70；ai02 销售 30/50/80、转型 30/80。
+评级口径由 `prompts/ai0*/prompt.py` 的 `RatingRules` 阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异只在阈值：ai01 销售 30/50/90、转型 30/70；ai02 销售 30/50/80、转型 30/80。系统提示词与用户提示词模板冻结在 `prompts/text.py`，只有评级阈值数字由阈值表填入；**提示词文案与 0.3.0 逐字节一致，未改动任何提示词逻辑或措辞**。
 
 ### 处理流水线
 
@@ -44,11 +41,11 @@
 
 | 顺序 | 任务 | 职责 |
 | --- | --- | --- |
-| 1 | `tasks/sftp_service.py::sftp_get` | 等待到触发时间后，按 `AC_INTERVAL_SECONDS` 间隔、`AC_RETRY_TIMES` 次重试拉取远端输入文件；耗尽即抛 `SftpFetchError` |
-| 2 | `tasks/ai_comment.py::ai_comment` | 分块读取输入、构造提示词、批次级复用模型会话并发调用、解析并原子写出结果 CSV |
-| 3 | `tasks/sftp_service.py::sftp_put` | 校验结果文件存在且非空后回传；失败即抛 `SftpUploadError` |
+| 1 | `pipeline/fetch.py::sftp_get` | 等待触发时间后，按 `AC_INTERVAL_SECONDS` 间隔、`AC_RETRY_TIMES` 次重试原子拉取远端输入文件；耗尽即抛 `SftpFetchError` |
+| 2 | `pipeline/generate.py::ai_comment` | 分块读取输入、构造提示词、批次级复用模型会话并发调用、解析并原子写出结果 CSV |
+| 3 | `pipeline/upload.py::sftp_put` | 校验结果文件存在且非空后回传；失败即抛 `SftpUploadError` |
 
-常驻模式下 `@schedule_at` 每天在调度时刻唤起批次创建，批次 `trigger_time` = 当天调度时刻 + `AC_DELAY_SECOND`；到达触发时间前的等待由 `sftp_get` 内部完成。所有同步 IO（paramiko、保留期清理）都走 `asyncio.to_thread`，不阻塞事件循环。
+常驻模式下 `schedule_at` 每天在调度时刻唤起批次创建，批次 `trigger_time` = 当天调度时刻 + `AC_DELAY_SECOND`；到达触发时间前的等待由 `sftp_get` 内部完成。所有同步 IO（paramiko、保留期清理）都走 `asyncio.to_thread`，不阻塞事件循环。
 远端输入文件 `F09219{YYYYMMDD}000000.csv` 由上游生成并放到 `AC_REMOTE_INPUT_DIR`，其获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值。`sftp_get` 在 `AC_RETRY_TIMES` 次轮询耗尽后抛 `SftpFetchError`，批次转 `BatchFailedError` 并以退出码 3 结束。属外部依赖。
 
 ---
@@ -57,7 +54,7 @@
 
 ```
 .
-├── pyproject.toml / requirements.txt   # 后者为依赖唯一事实源；pandas / aiohttp / paramiko
+├── pyproject.toml / requirements.txt   # 后者为依赖唯一事实源（带上界）；pandas / aiohttp / paramiko
 ├── .env.example                        # 全部可覆盖项占位模板
 ├── .gitignore / .dockerignore           # 忽略 .env、inbox/、output/、日志与 .part/.tmp 等
 ├── README.md / how_to_run.txt          # 架构与数据契约 / 容器运行说明
@@ -67,27 +64,27 @@
 │   ├── F0921920251221000000.csv
 │   └── WA028520251221000000.csv
 ├── inbox/                              # SFTP 拉回的当天输入（运行期生成，已忽略）
-├── output/                             # 唯一输出目录（运行期生成，已忽略）
-├── tests/                              # 10 个文件、43 项全离线 unittest
+├── output/                             # 唯一输出目录（运行期生成，已忽略；含 .batch.lock）
+├── tests/                              # 12 个文件、73 项全离线 unittest
 ├── ai_comment/                         # 可安装 Python 包
-│   ├── __main__.py / cli.py             # 统一入口、参数解析、配置注入与退出码
-│   ├── settings.py / dotenv.py          # 集中配置 + 标准库 .env 加载
-│   ├── models.py / logging_conf.py      # 数据契约 / 统一日志格式
-│   ├── config.py                        # 遗留字典惰性兼容层
-│   ├── retention.py                    # 保留期清理（规则参数化）
-│   ├── prompts/                         # 注册中心、base_template、ai01（营业员）、ai02（店总）
-│   ├── tasks/                           # ai_comment.py / sftp_service.py
-│   └── tools/                           # scheduler / model_conn / utils
+│   ├── __main__.py / cli.py             # 统一入口、参数解析、常驻生命周期与退出码
+│   ├── config/                          # settings.py（唯一默认值源 + 路径工厂）、env.py
+│   ├── contract/                        # columns.py（20 列契约）、render.py（三段式渲染）
+│   ├── pipeline/                        # fetch.py / generate.py / upload.py / atomic_io.py
+│   ├── prompts/                         # registry.py / base.py / text.py / ai01 / ai02
+│   ├── runtime/                         # scheduler.py / retention.py / logging_conf.py / lock.py
+│   └── clients/                         # model_client.py / sftp_client.py
 ```
 
-
-依赖方向：`cli` → `tasks` → `tools` / `prompts` → `settings` / `models`。`prompts` 反向依赖 `tools` 的动态导入工具（`utils.abs_import` 用于加载 `prompt.py`），文本模板使用标准库 `string.Template`；外部 IO 只集中在 `tools/model_conn.py` 与 `tasks/sftp_service.py`，便于测试注入假客户端。
+依赖方向：`cli` → `pipeline` / `prompts` / `runtime` → `clients` / `contract` / `config`。`prompts` 不反向依赖工具层；外部 IO 只集中在 `clients/`，便于测试注入假客户端。
 
 ---
 
-## 4. 配置（唯一事实源 `Settings`）
+## 4. 配置
 
-启动顺序固定为 `configure_logging → apply_env_file → Settings.from_env → validate → use_settings`。进程环境变量优先于 `.env`；`.env` 只在启动时读一次；日志只打印键名不打印值。校验通过后注入的实例是全链路唯一配置来源，任务侧不再自行读取环境变量或全局单例。
+启动顺序固定为 `configure_logging → apply_env_file → Settings.from_env → validate`。进程环境变量优先于 `.env`；`.env` 只在启动时读一次；日志只打印键名不打印值。`Settings` 实例由 `cli` 显式传给 `run()`，再由 `transport_config()` 投影成任务字典，任务侧不读环境变量、不读全局单例。
+
+**默认值只写一次**：`Settings` / `ModelSettings` / `SftpSettings` 的 dataclass 字段默认值是唯一来源，`_SETTINGS_FIELDS` 等声明表只声明 `AC_*` 键名与类型，`from_env()` 用 `dataclasses.fields()` 派生默认值。
 
 ### 必填凭据（6 项，缺失即退出码 2）
 
@@ -104,14 +101,16 @@
 | 业务 | `AC_TYPE_IDS` | `1,2,3` | 允许处理的身份标识，逗号分隔；不在其中的行跳过并记日志 |
 | 业务 | `AC_BATCH_SIZE` | 12 | 模型并发分块行数 |
 | 命名 | `AC_INPUT_PREFIX` / `AC_OUTPUT_PREFIX_CSV` / `AC_FILE_MAIN_SUFFIX` | F09219 / WA0285 / csv | 下游按位置解析，勿随意改；清理规则自动跟随 |
-| 目录 | `AC_LOCAL_INPUT_DIR` / `AC_LOCAL_OUTPUT_DIR` | `inbox` / `output` | 相对路径按项目根解析 |
+| 目录 | `AC_LOCAL_INPUT_DIR` / `AC_LOCAL_OUTPUT_DIR` | `inbox` / `output` | 相对路径按启动工作目录解析 |
 | 目录 | `AC_REMOTE_INPUT_DIR` / `AC_REMOTE_OUTPUT_DIR` | `/ftpdata2/data_reverse/wangsi/app_file` / `/bassgpfs2/data_reverse/wangsi` | 远端取数 / 回传目录 |
-| 取数 | `AC_INTERVAL_SECONDS` / `AC_RETRY_TIMES` | 600 / 120 | 轮询间隔与重试次数；乘积也是常驻批次的超期兜底 |
+| 取数 | `AC_INTERVAL_SECONDS` / `AC_RETRY_TIMES` | 600 / 120 | 轮询间隔与重试次数；乘积也是常驻批次的超期兜底基准 |
 | 清理 | `AC_RETENTION_DAYS` / `AC_RETENTION_DRY_RUN` | 30 / false | 本地产物保留期与演练开关 |
 | SFTP | `AC_SFTP_PORT` | 22 | 端口 |
 | 模型 | `AC_MODEL_TEMPERATURE` / `AC_MODEL_TIMEOUT_SECONDS` / `AC_MODEL_MAX_RETRIES` | 0 / 120 / 3 | 请求参数与超时、退避重试次数 |
 
 `--cleanup-only` 与 `--check` 以 `strict=False` 校验，不要求外部凭据；其余模式严格校验 6 项凭据与全部取值范围。`--check` 只打印配置摘要，不创建目录、不做清理、不连外部服务。
+
+SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sftp_client.py` 的固定常量，不占用新的环境变量。
 
 ---
 
@@ -136,7 +135,7 @@ python -m unittest discover -s tests -v  # 全离线回归
 
 `--once` 日期支持 `YYYY-MM-DD` / `YYYYMMDD` / `YYYYMMDD000000`；`--spec` 取值 1=`sftp_get`、2=`ai_comment`、3=`sftp_put`，仅在 `--once` 下有效。
 
-**官方部署口径是容器挂载**：`run.sh` 把整个项目挂到 `/app`，`python -m ai_comment` 通过工作目录导入本地包；`PROJECT_ROOT` 由 `settings.py` 相对自身定位。普通 `pip install .`（非 editable）安装到 site-packages 后，`.env` 与相对目录会错位，不建议用于生产部署。
+**项目根 = 启动工作目录**：`.env` 与相对目录都按它解析。官方部署口径是容器挂载：`run.sh` 把整个项目挂到 `/app` 并以 `-w /app` 启动，源码、`.env`、`inbox/`、`output/` 都在宿主机；裸机请在项目根目录启动。安装到 site-packages 后从别处启动时，项目根即那个「别处」，不再是包目录。
 
 ### 容器
 
@@ -148,13 +147,13 @@ python -m unittest discover -s tests -v  # 全离线回归
 DETACH=0 ./run.sh schedule        # 前台实时日志
 ```
 
-镜像只装依赖不含源码，固定容器名、后台不加 `--rm`（秒退留证）、启动自检、`--restart unless-stopped`、容器 json-file 日志轮转、`output/run.log` 归档与裁剪。构建与排障细节见 `how_to_run.txt`。
+镜像只装依赖不含源码，固定容器名、后台不加 `--rm`（秒退留证）、启动自检、日志归档与轮转、`--restart unless-stopped`。构建与排障细节见 `how_to_run.txt`。
 
 ---
 
 ## 6. 数据契约
 
-输入 / 输出均为 **Tab 分隔、无表头、UTF-8、固定 20 列** 的 TSV，后缀是 `.csv`，不要按逗号解析。列顺序唯一定义在 `models.py::OUTPUT_FIELDS`（`INPUT_COLUMNS` / `OUTPUT_COLUMNS` 同序），`QaOutputBase.__str__` 直接遍历该常量：
+输入 / 输出均为 **Tab 分隔、无表头、UTF-8、固定 20 列** 的 TSV，后缀是 `.csv`，不要按逗号解析。列顺序唯一定义在 `contract/columns.py::OUTPUT_FIELDS`（`INPUT_COLUMNS` / `OUTPUT_COLUMNS` 同序），`QaOutputBase.__str__` 直接遍历该常量：
 
 | # | 字段 | 说明 |
 | --- | --- | --- |
@@ -171,33 +170,33 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 | 19 | 评语 | 输入侧为占位（`\N`）；输出侧为三段式评语 JSON |
 | 20 | 身份标识 | `1` 营业员、`2` 单厅店总、`3` 多厅店总 |
 
-空值记号 `\N` / `NULL` / `null` 归一化为 `""`（`models.normalize_null`）。文件命名由 `Settings` 路径工厂统一生成：`F09219{YYYYMMDD}000000.csv` → `WA0285{YYYYMMDD}000000.csv`，`transport_config()` 把四个已解析路径下发给任务，任务侧不再拼接文件名。`io_samples/` 两份样例与 `tests/test_contracts.py`、`test_pipeline.py` 逐段核验列数、无表头、透传字段、渲染顺序与三段 JSON。
+空值记号 `\N` / `NULL` / `null` 归一化为 `""`（`columns.normalize_null`），由 `pipeline/generate.py` 在读取层对每一列生效；pandas 默认 NA 解析已关闭，输出不会再出现 `nan`。文件命名由 `Settings` 路径工厂统一生成：`F09219{YYYYMMDD}000000.csv` → `WA0285{YYYYMMDD}000000.csv`，`transport_config()` 把四个已解析路径下发给任务。`io_samples/` 两份样例与 `tests/test_contracts.py`、`test_pipeline.py` 逐段核验列数、无表头、透传字段、渲染顺序与三段 JSON。
 
 ---
 
 ## 7. 核心机制
 
-- **包化与提示词注册**：`prompts/__init__.py` 扫描并导入所有 `ai*` 子包，子包通过 `PromptObjectGen(__file__)` 动态加载同目录 `prompt.py` 并注册 `type_ids`。新增一类人员只需复制 `ai01/`，设置新 `type_ids`、评级阈值与提示词，并把标识加入 `AC_TYPE_IDS`。三段式解析与 20 列渲染统一在 `QaOutputBase`，子类只保留 `QaInput` 的评级差异。
-- **统一日志**：`logging_conf.configure_logging()` 是全项目唯一格式定义处，`%(asctime)s %(levelname)s [%(name)s] %(message)s`；`--log-level` 控制级别，运行失败输出完整 traceback。
-- **配置贯通**：`cli.main()` 校验后 `use_settings(settings)` 注入；`make_model_api(config)` 由运行时配置构造批次级 `ModelClient`，复用一个 `aiohttp` 会话并按 `AC_MODEL_MAX_RETRIES` 退避重试，结构异常降级为空串、重试耗尽记 ERROR 后降级。
-- **原子写与行数校验**：先写 `output/WA0285....csv.part`，校验「应处理行数 == 实际写出行数」后 `os.replace` 成正式文件；异常删除 `.part` 并上抛，`sftp_put` 拒绝回传缺失或空结果。
-- **失败可观测**：任务异常由 `async_error_handler(reraise=True)` 上抛，调度器转 `BatchFailedError`，`schedule_at` 记录后上抛，CLI 返回 3 并打印 traceback；容器 `--restart unless-stopped` 负责拉起。
-- **批次互斥与超期兜底**：常驻模式用进程内锁避免跨日重叠；`asyncio.wait_for` 以 `AC_INTERVAL_SECONDS × AC_RETRY_TIMES` 为上限，超时同样转为非零退出码。
-- **保留期清理**：`retention.cleanup()` 按文件名内 8 位日期（不依赖 mtime）判断过期，正则由当前命名契约动态生成；清理 `inbox/` / `output/` 中命中契约的产物与 `.part/.tmp` 残留；`AC_RETENTION_DRY_RUN=true` 只列清单。常驻与单次启动前由 `cli.run` 自动执行一次。
-- **降级与容错**：`utils.py` 从非规范文本容错提取 JSON、去除 `<think>` 段；`QaOutputBase.parse` 对空模型结果仍产出合法三段 JSON（内容为空串）。
+- **静态提示词注册**：`prompts/__init__.py` 导入 `ai01` / `ai02` 即完成注册，无 `pkgutil` 扫描、无按文件路径 `exec_module`；`PromptPackage` 显式持有类型、模板与类。`RatingRules` 驱动评级代码并填入系统提示词中的阈值数字，其余文案冻结不动；新增一类人员只需复制 `ai01/`、给出新阈值并加一行 import。
+- **配置贯通**：`cli.main()` 校验后显式下传 `Settings`；`transport_config()` 生成任务字典；`make_model_api(config)` 由运行时配置构造批次级 `ModelClient`，复用一个 `aiohttp` 会话并按 `AC_MODEL_MAX_RETRIES` 退避重试，结构异常降级为空串、重试耗尽记 ERROR 后降级。
+- **原子写与行数校验**：输入用 `atomic_io.atomic_download` 先写 `.part` 再 `os.replace`；输出用 `atomic_text_write` 先写 `WA0285....csv.part`，校验「应处理行数 == 实际写出行数」后替换；异常删除 `.part` 并上抛，`sftp_put` 拒绝回传缺失或空结果。
+- **失败可观测**：任务异常由调度器转 `BatchFailedError`，`schedule_at` 记录后上抛，CLI 返回 3 并打印 traceback；容器 `--restart unless-stopped` 负责拉起。
+- **双重互斥与超期兜底**：进程内 `asyncio.Lock` 防同进程重叠；`runtime/lock.py` 的 `fcntl` 锁防跨进程/跨容器并发（锁文件 `output/.batch.lock`）。`asyncio.wait_for` 上限 = 等待触发 + `AC_INTERVAL_SECONDS × AC_RETRY_TIMES` + 余量，并保证不侵占下一次唤起。
+- **网络超时**：`clients/sftp_client.py` 为连接、banner、认证与信道设置超时，避免同步调用挂起吃满整段超期预算；同步调用仍走 `asyncio.to_thread`。
+- **保留期清理**：`runtime/retention.py` 按文件名内 8 位日期（不依赖 mtime）判断过期，正则由命名契约动态生成；`.part/.tmp` 残留默认只清理超过 1 小时的，避免误删活跃半成品；`AC_RETENTION_DRY_RUN=true` 只列清单。启动前、常驻每次批次结束后各自动执行一次。
+- **降级与容错**：`QaOutputBase.parse` 对空或结构不符的模型结果仍产出合法三段 JSON（内容为空串）；`get_pre_comment` 评级解析异常时降级为空串。
 
 ---
 
 ## 8. 测试
 
-`tests/` 共 10 个文件、43 项，标准库 `unittest`，**全离线、不连任何外部服务**（`aiohttp` / `paramiko` 惰性导入，缺包也能跑）：
+`tests/` 共 12 个文件、73 项，标准库 `unittest`，**全离线、不连任何外部服务**（`aiohttp` / `paramiko` 惰性导入）：
 
 ```bash
 python -m unittest discover -s tests -v
 # 或 ./run.sh test
 ```
 
-覆盖：配置声明表与校验、`.env` 解析与优先级、20 列数据契约与渲染顺序、路径工厂、提示词注册与评级纯函数、三段式评语解析、JSON 容错、顺序调度器（顺序执行 / 失败上抛 / 可等待启动）、CLI 参数互斥与退出码契约、`--check` 无副作用、保留期 dry-run / 真实清理 / 自定义命名契约、统一日志格式。其中 `test_pipeline.py` 注入假模型客户端，跑通「输入 → 评语 → WA0285 明细」全链路并核验 20 列、三段 JSON、原子写与输入缺失上抛。
+覆盖：配置声明表与校验、默认值单源、`.env` 解析与优先级、20 列数据契约与渲染顺序、路径工厂、静态提示词注册与阈值表、提示词文案哈希锁定（与 0.3.0 逐字节一致）、三段式评语解析、顺序调度器、CLI 参数互斥与退出码契约、`--check` 无副作用、保留期 dry-run / 真实清理 / 活跃残留保护 / 自定义命名契约、统一日志格式、跨进程锁、SFTP 超时参数、原子下载与原子写、常驻每日清理。其中 `test_pipeline.py` 注入假模型客户端，跑通「输入 → 评语 → WA0285 明细」全链路并核验 20 列、三段 JSON、空值归一化与输入缺失上抛。
 
 ---
 
@@ -206,11 +205,12 @@ python -m unittest discover -s tests -v
 - **时区敏感**：文件名日期、触发时间、等待秒数都基于 `datetime.now()`；容器固定 `TZ=Asia/Shanghai`，裸机运行务必保持一致。
 - **输出无表头**：下游按 20 列定长位置解析，字段顺序不可调整；契约常量的顺序由 `test_contracts.py` 严格断言。
 - **异常策略**：批次失败会以退出码 3 与 traceback 暴露；如需告警，可在 `run.sh` 或容器编排层监听非零退出与 `RestartCount`。
+- **依赖上界**：`requirements.txt` 固定主版本上界，避免构建时拉到跨大版本依赖；升级需先跑离线回归。
 - **镜像责任人**：仓库提供 `Dockerfile` 但不含可直接 `docker load` 的镜像包，须按 `how_to_run.txt` 第 5 节自行构建或由部署环境提供，责任人为部署方。
 
 ---
 
 ## 10. 参考材料
 
-- 评级口径与提示词当前实现：`ai_comment/prompts/ai01/prompt.py`、`ai_comment/prompts/ai02/prompt.py`、`ai_comment/prompts/base_template/base_qa_io.py`。
+- 评级阈值与提示词渲染：`ai_comment/prompts/ai01/prompt.py`、`ai02/prompt.py`、`prompts/base.py`、`prompts/text.py`。
 - 输入输出对照样例：`io_samples/F0921920251221000000.csv`、`io_samples/WA028520251221000000.csv`。

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import unittest
 
-from ai_comment.logging_conf import configure_logging
+from ai_comment.runtime.logging_conf import configure_logging
 
 
 class LoggingConfTest(unittest.TestCase):

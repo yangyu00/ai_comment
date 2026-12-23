@@ -1,8 +1,9 @@
-"""阶段一：逐条生成绩效评语并写出 WA0285 明细文件。
+"""阶段 1：逐条生成绩效评语并写出 WA0285 明细文件。
 
 - 路径与凭据统一来自 transport_config；
+- 读取层关闭 pandas 默认 NA 解析并按契约归一化空值，输出不再出现 'nan'；
 - 先写 .part 再原子 replace，异常时清理半成品；
-- 结果行数与「应处理行数」校验，不达标即失败上抛（由调度器转为非零退出码）。
+- 结果行数与「应处理行数」校验，不达标即失败上抛。
 """
 
 from __future__ import annotations
@@ -13,8 +14,9 @@ import os
 import pandas as pd
 
 from ai_comment import prompts
-from ai_comment.tools.model_conn import async_llm_batch_queries, make_model_api
-from ai_comment.tools.utils import async_error_handler
+from ai_comment.clients.model_client import async_llm_batch_queries, make_model_api
+from ai_comment.contract.columns import normalize_null
+from .atomic_io import atomic_text_write
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +25,11 @@ class PipelineResultError(RuntimeError):
     """输入缺失、结果行数不符或写出失败。"""
 
 
-@async_error_handler(on_error=None, reraise=True)
 async def ai_comment(config):
     prompt_registry = prompts.prompt_registry
 
     input_path = config["INPUT_PATH"]
     output_path = config["OUTPUT_PATH"]
-    part_path = output_path + ".part"
     batch_size = config["BATCH_SIZE"]
     type_ids = config["TYPE_IDS"]
 
@@ -45,22 +45,24 @@ async def ai_comment(config):
     output_rows = 0
 
     try:
-        # 无表头、Tab 分隔；先写临时文件，成功后再原子替换
-        with open(part_path, "w", encoding="utf-8", newline="") as csv_file:
+        # 无表头、Tab 分隔；空值口径由契约层决定，不依赖 pandas 版本
+        with atomic_text_write(output_path) as csv_file:
             for df_input in pd.read_csv(input_path, chunksize=batch_size,
-                                        header=None, sep="\t", dtype=str):
+                                        header=None, sep="\t", dtype=str,
+                                        keep_default_na=False, na_filter=False):
                 sys_contents = []
                 user_contents = []
                 outputs = []
 
                 for row in df_input.itertuples():
-                    type_id = str(row[-1]).replace("\\", "")
+                    values = [normalize_null(value) for value in row[1:]]
+                    type_id = str(values[-1]).replace("\\", "")
                     prompt_object = prompt_registry.get(type_id)
                     if type_id not in type_ids or prompt_object is None:
                         skipped_rows += 1
                         logger.warning("身份标识 %s 未纳入处理，跳过该行", type_id)
                         continue
-                    qa_input = prompt_object.QaInput(*row[1:])
+                    qa_input = prompt_object.QaInput(*values)
                     sys_contents.append(prompt_object.sys_prompt)
                     user_contents.append(prompt_object.get_user_prompt(qa_input))
                     outputs.append(prompt_object.QaOutput(qa_input))
@@ -73,18 +75,13 @@ async def ai_comment(config):
                     raise PipelineResultError(
                         f"模型返回条数不符: 期望 {len(outputs)}，实际 {len(llm_results)}")
                 for one_output, one_llm_result in zip(outputs, llm_results):
-                    one_output.parse(one_llm_result, json_mode=False)
+                    one_output.parse(one_llm_result)
                     csv_file.write(f"{one_output}\n")
                     output_rows += 1
 
-        if output_rows != expected_rows:
-            raise PipelineResultError(
-                f"结果行数校验失败: 应处理 {expected_rows} 行，实际写出 {output_rows} 行")
-        os.replace(part_path, output_path)
-    except Exception:
-        if os.path.exists(part_path):
-            os.remove(part_path)
-        raise
+            if output_rows != expected_rows:
+                raise PipelineResultError(
+                    f"结果行数校验失败: 应处理 {expected_rows} 行，实际写出 {output_rows} 行")
     finally:
         await client.aclose()
 

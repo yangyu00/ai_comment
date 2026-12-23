@@ -30,7 +30,8 @@ ai_comment 容器运行说明
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD（端口默认 22）
     AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
 
-  .env 放项目根目录即可；也可以不建 .env，改用进程环境变量提供同名键。
+  .env 放项目根目录即可（项目根 = 启动工作目录，容器内为 /app）；
+  也可以不建 .env，改用进程环境变量提供同名键。
   .env 只在进程启动时读一次，改完必须重启容器（见第 4 节）。
   校验命令：python -m ai_comment --check （只查配置与路径，不连外部服务）
 
@@ -95,8 +96,9 @@ ai_comment 容器运行说明
 
 6. 不经容器直接运行（开发 / 补跑，Python >= 3.11）
 ------------------------------------------------
-  生产部署口径为容器挂载整个项目；裸机以 pip install -e . 为准，
-  普通 pip install . 会使 .env 与相对目录解析错位。
+  项目根 = 启动工作目录：.env、inbox/、output/ 与所有相对目录都按它解析。
+  生产部署口径为容器挂载整个项目（run.sh 带 -w /app）；裸机请在项目根目录
+  启动，pip install -e . 或 pip install -r requirements.txt 均可。
 
   pip install -r requirements.txt        # 或 pip install -e .
   cp .env.example .env && vi .env

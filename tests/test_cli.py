@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ai_comment.cli import main, parse_args, parse_trigger_date
-from ai_comment.settings import ConfigurationError
+from ai_comment.config.settings import ConfigurationError
 
 FULL_ENV = {
     "AC_SFTP_HOST": "sftp.example",
