@@ -3,7 +3,8 @@
 - 所有凭据只从 ``AC_*`` 环境变量读取，源码不保留明文；
 - 环境变量用声明表统一读取，默认值只写一次，避免多处漂移；
 - 输入目录为 ``inbox/``，输出固定在 ``output/``；文件名契约由路径工厂统一生成；
-- ``transport_config()`` 是流水线各任务唯一的运行时配置来源。
+- ``transport_config()`` 是流水线各任务唯一的运行时配置来源，含已解析好的四个路径，
+  任务侧不再各自拼接文件名，避免前缀/后缀/目录口径漂移。
 """
 
 from __future__ import annotations
@@ -46,14 +47,14 @@ class ModelSettings:
 
 @dataclass(frozen=True)
 class Settings:
-    # 调度（原 scheduler_config）
+    # 调度
     update_hour: int = 17
     update_minute: int = 55
     update_second: int = 0
     update_day_of_month: Optional[int] = None
     delay_second: int = 300
 
-    # 业务（原 QA_config）
+    # 业务
     type_ids: frozenset = DEFAULT_TYPE_IDS
     batch_size: int = 12
 
@@ -71,14 +72,6 @@ class Settings:
     # 保留期清理
     retention_days: int = 30
     retention_dry_run: bool = False
-
-    # MySQL 预留配置（主流程未使用，不参与必填校验）
-    mysql_host: str = ""
-    mysql_user: str = ""
-    mysql_port: int = 3306
-    mysql_password: str = ""
-    mysql_db: str = ""
-    mysql_charset: str = "utf8mb4"
 
     sftp: SftpSettings = field(default_factory=SftpSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
@@ -112,20 +105,17 @@ class Settings:
         self.local_output_dir.mkdir(parents=True, exist_ok=True)
 
     def transport_config(self, trigger_time: datetime) -> dict:
-        """流水线任务的运行时配置；键名与遗留 ``config.py`` 字典完全一致。"""
+        """流水线任务的唯一运行时配置来源：仅含任务侧实际读取的键。"""
         return {
             "trigger_time": trigger_time,
             "TYPE_IDS": sorted(self.type_ids),
             "BATCH_SIZE": self.batch_size,
-            "INPUT_PREFIX": self.input_prefix,
-            "OUTPUT_PREFIX_CSV": self.output_prefix_csv,
-            "LOCAL_INPUT_DIR": str(self.local_input_dir),
-            "LOCAL_OUTPUT_DIR": str(self.local_output_dir),
-            "REMOTE_INPUT_DIR": self.remote_input_dir,
-            "REMOTE_OUTPUT_DIR": self.remote_output_dir,
-            "FILE_MAIN_SUFFIX": self.file_main_suffix,
             "INTERVAL_SECONDS": self.interval_seconds,
             "RETRY_TIMES": self.retry_times,
+            "INPUT_PATH": str(self.input_path(trigger_time)),
+            "OUTPUT_PATH": str(self.output_path(trigger_time)),
+            "REMOTE_INPUT_PATH": self.remote_input_path(trigger_time),
+            "REMOTE_OUTPUT_PATH": self.remote_output_path(trigger_time),
             "SFTP_HOSTNAME": self.sftp.host,
             "SFTP_PORT": self.sftp.port,
             "SFTP_USERNAME": self.sftp.username,
@@ -139,7 +129,7 @@ class Settings:
         }
 
     def trigger_time(self, now: datetime) -> datetime:
-        """当天调度时刻 + 延时秒数（与原有 main.py 计算方式一致）。"""
+        """当天调度时刻 + 延时秒数。"""
         return _trigger_time_of(now, self)
 
     # ---- 构造与校验 ----
@@ -207,7 +197,7 @@ class Settings:
 
 
 def _trigger_time_of(now: datetime, settings: "Settings") -> datetime:
-    """当天调度时刻 + 延时秒数（与 main.py 原有计算方式一致）。"""
+    """当天调度时刻 + 延时秒数。"""
     return datetime(
         now.year, now.month, now.day,
         settings.update_hour, settings.update_minute, settings.update_second,
@@ -238,12 +228,6 @@ _SETTINGS_FIELDS = (
     _EnvField("retry_times", "AC_RETRY_TIMES", 120, "int"),
     _EnvField("retention_days", "AC_RETENTION_DAYS", 30, "int"),
     _EnvField("retention_dry_run", "AC_RETENTION_DRY_RUN", False, "bool"),
-    _EnvField("mysql_host", "AC_MYSQL_HOST", ""),
-    _EnvField("mysql_user", "AC_MYSQL_USER", ""),
-    _EnvField("mysql_port", "AC_MYSQL_PORT", 3306, "int"),
-    _EnvField("mysql_password", "AC_MYSQL_PASSWORD", ""),
-    _EnvField("mysql_db", "AC_MYSQL_DB", ""),
-    _EnvField("mysql_charset", "AC_MYSQL_CHARSET", "utf8mb4"),
 )
 
 _MODEL_FIELDS = (
@@ -288,7 +272,7 @@ def _resolve_dir(env: Mapping[str, str], key: str, default: Path) -> Path:
     return path if path.is_absolute() else PROJECT_ROOT / path
 
 
-# ---- 进程内单例：保证 config.py 兼容层与 cli 读到同一份配置 ----
+# ---- 进程内单例：cli 校验后显式注入，保证全链路读到同一份配置 ----
 _SETTINGS_CACHE: Optional[Settings] = None
 
 
@@ -300,7 +284,7 @@ def get_settings() -> Settings:
 
 
 def use_settings(settings: Settings) -> None:
-    """测试注入（离线回归用）。"""
+    """由 cli.main() 在校验通过后注入；测试也可直接注入。"""
     global _SETTINGS_CACHE
     _SETTINGS_CACHE = settings
 

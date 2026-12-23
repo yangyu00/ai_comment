@@ -49,14 +49,21 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(s.retention_dry_run)
         self.assertEqual(s.model.timeout_seconds, 60.0)
         cfg = s.transport_config(datetime(2025, 12, 21))
-        for key in ("trigger_time", "TYPE_IDS", "BATCH_SIZE", "INPUT_PREFIX",
-                    "OUTPUT_PREFIX_CSV", "LOCAL_INPUT_DIR", "LOCAL_OUTPUT_DIR",
-                    "REMOTE_INPUT_DIR", "REMOTE_OUTPUT_DIR", "FILE_MAIN_SUFFIX",
+        for key in ("trigger_time", "TYPE_IDS", "BATCH_SIZE",
                     "INTERVAL_SECONDS", "RETRY_TIMES", "SFTP_HOSTNAME", "SFTP_PORT",
-                    "SFTP_USERNAME", "SFTP_PASSWORD", "BASE_URL", "MODEL_NAME", "MODEL_KEY"):
+                    "SFTP_USERNAME", "SFTP_PASSWORD", "BASE_URL", "MODEL_NAME", "MODEL_KEY",
+                    "INPUT_PATH", "OUTPUT_PATH", "REMOTE_INPUT_PATH", "REMOTE_OUTPUT_PATH"):
             self.assertIn(key, cfg)
         self.assertEqual(cfg["TYPE_IDS"], ["1", "3"])
         self.assertEqual(cfg["SFTP_HOSTNAME"], "sftp.example")
+
+    def test_transport_config_paths_follow_filename_contract(self):
+        s = Settings.from_env(FULL_ENV)
+        cfg = s.transport_config(datetime(2025, 12, 21))
+        self.assertTrue(cfg["INPUT_PATH"].endswith("F0921920251221000000.csv"))
+        self.assertTrue(cfg["OUTPUT_PATH"].endswith("WA028520251221000000.csv"))
+        self.assertEqual(cfg["REMOTE_INPUT_PATH"], s.remote_input_path(datetime(2025, 12, 21)))
+        self.assertEqual(cfg["REMOTE_OUTPUT_PATH"], s.remote_output_path(datetime(2025, 12, 21)))
 
     def test_trigger_time_matches_legacy_math(self):
         s = Settings.from_env(FULL_ENV)

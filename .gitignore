@@ -8,9 +8,6 @@ __pycache__/
 inbox/
 output/
 *.log
-*.db
-*.db-wal
-*.db-shm
 *.part
 *.tmp
 build/

@@ -1,9 +1,10 @@
 """保留期清理：本地输入 / 输出产物与中断残留，保证磁盘有界。
 
 - 命中文件名契约的文件按「文件名内 8 位日期」判断是否过期，不依赖 mtime；
-- .part / .tmp / -wal / -shm 等中断残留一并清理；
+- 匹配正则由 Settings 的命名契约动态生成，改前缀/后缀后旧产物仍会被清理；
+- .part / .tmp 中断残留一并清理（与流水线的原子写配套）；
 - AC_RETENTION_DRY_RUN=true 时只返回候选清单，不删除任何文件；
-- 清理入口为 --cleanup-only 与 run.sh cleanup，正常流水线启动前也会执行一次。
+- 清理入口为 --cleanup-only 与 run.sh cleanup；常驻/单次启动前由 cli.run 自动执行一次。
 """
 
 from __future__ import annotations
@@ -15,9 +16,16 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-INPUT_CLEANUP_RE = re.compile(r"^F09219(\d{8})\d{6}\.csv$")
-OUTPUT_CLEANUP_RE = re.compile(r"^(?:WA0285)(\d{8})\d{6}\.csv$")
-TMP_SUFFIXES = (".part", ".tmp", "-wal", "-shm")
+TMP_SUFFIXES = (".part", ".tmp")
+
+
+def _patterns(settings):
+    """按当前命名契约编译输入 / 输出产物正则。"""
+    suffix = re.escape(settings.file_main_suffix)
+    return (
+        re.compile(rf"^{re.escape(settings.input_prefix)}(\d{{8}})\d{{6}}\.{suffix}$"),
+        re.compile(rf"^{re.escape(settings.output_prefix_csv)}(\d{{8}})\d{{6}}\.{suffix}$"),
+    )
 
 
 def _is_expired(name: str, patterns, cutoff: str) -> bool:
@@ -33,7 +41,7 @@ def cleanup(settings, now: datetime | None = None) -> dict:
     now = now or datetime.now()
     cutoff = (now - timedelta(days=settings.retention_days)).strftime("%Y%m%d")
     directories = [settings.local_input_dir, settings.local_output_dir]
-    patterns = (INPUT_CLEANUP_RE, OUTPUT_CLEANUP_RE)
+    patterns = _patterns(settings)
 
     candidates: list[Path] = []
     for directory in directories:

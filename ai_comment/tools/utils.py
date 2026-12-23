@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import importlib
 import json
 import logging
 import re
 import traceback
-from datetime import datetime
-from typing import Union, Callable, List
-
-import pandas as pd
+from typing import Callable, Union
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +27,7 @@ def load_json(ori_input: str) -> Union[dict, str]:
 
     if json_content is None and "{" in ori_input and "}" in ori_input:
         pattern = r'\{.*?\}'
-        match: re.Match = re.search(pattern, ori_input, re.DOTALL)
+        match = re.search(pattern, ori_input, re.DOTALL)
         if match:
             json_content = match.group()
 
@@ -43,8 +39,7 @@ def load_json(ori_input: str) -> Union[dict, str]:
     while retry_times > 0:
         if retry_times == 3:
             try:
-                json_res = json.loads(json_content)
-                return json_res
+                return json.loads(json_content)
             except Exception:
                 continue
             finally:
@@ -55,8 +50,7 @@ def load_json(ori_input: str) -> Union[dict, str]:
                 json_content = (json_content.replace('“', '"')
                                 .replace('”', '"')
                                 .replace('：', ':'))
-                json_res = json.loads(json_content)
-                return json_res
+                return json.loads(json_content)
             except Exception:
                 continue
             finally:
@@ -68,9 +62,9 @@ def load_json(ori_input: str) -> Union[dict, str]:
                                 .replace('”', '"')
                                 .replace('：', ':'))
                 pattern = r':\s*"(.*)"\s*(?=,|\n)'
-                json_content = re.sub(pattern, lambda matched: matched.group(1).replace('"', ''), json_content)
-                json_res = json.loads(json_content)
-                return json_res
+                json_content = re.sub(pattern, lambda matched: matched.group(1).replace('"', ''),
+                                      json_content)
+                return json.loads(json_content)
             except Exception:
                 continue
             finally:
@@ -84,12 +78,7 @@ def json_output_format(ori_input: str) -> dict:
 
 
 def extract_useful_info(useful_keys, *multi_jsons):
-    """
-
-    :param useful_keys: 列表，指定需要提取的字段，列表中元素可以是str or dict, 注：dict为更改输出名称的映射
-    :param multi_jsons: 列表，所有数据源，列表中元素可以是json字符串 or dict
-    :return:
-    """
+    """按 useful_keys 提取并可选改名；缺失字段补空串。"""
     useful_info = {}
     all_info = {}
     for one_multi_dict in multi_jsons:
@@ -102,16 +91,12 @@ def extract_useful_info(useful_keys, *multi_jsons):
 
     for key in useful_keys:
         if isinstance(key, str):
-            if key in all_info and all_info[key]:
-                useful_info[key] = all_info[key]
-            else:
-                useful_info[key] = ""
+            useful_info[key] = all_info[key] if key in all_info and all_info[key] else ""
         elif isinstance(key, dict) and len(key) == 1:
             ori_key_name, update_key_name = list(key.items())[0]
-            if ori_key_name in all_info and all_info[ori_key_name]:
-                useful_info[update_key_name] = all_info[ori_key_name]
-            else:
-                useful_info[update_key_name] = ""
+            useful_info[update_key_name] = (
+                all_info[ori_key_name] if ori_key_name in all_info and all_info[ori_key_name] else ""
+            )
     return useful_info
 
 
@@ -122,11 +107,8 @@ def abs_import(this_module_name, this_module_path):
     return module
 
 
-def async_error_handler(on_error=None):
-    """
-    带自定义错误处理的装饰器
-    :param on_error: 错误处理回调函数，接收异常对象作为参数
-    """
+def async_error_handler(on_error=None, reraise=False):
+    """异步异常装饰器：默认降级返回 None，reraise=True 时向调度器上抛。"""
     def decorator(func):
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
@@ -137,6 +119,8 @@ def async_error_handler(on_error=None):
                 logger.debug(traceback.format_exc())
                 if on_error:
                     await on_error(e)
+                if reraise:
+                    raise
                 return None
         return wrapper
     return decorator

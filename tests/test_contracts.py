@@ -65,6 +65,10 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(len(rendered), len(OUTPUT_FIELDS))
         self.assertEqual(rendered[0], row[0])
         self.assertEqual(rendered[19], row[19])
+        # 顺序断言：逐字段赋唯一值，确认渲染顺序严格等于单一契约来源
+        for i, field in enumerate(OUTPUT_FIELDS):
+            setattr(out, field, f"v{i}")
+        self.assertEqual(str(out).split("\t"), [f"v{i}" for i in range(20)])
 
     def test_settings_filename_contract(self):
         from datetime import datetime

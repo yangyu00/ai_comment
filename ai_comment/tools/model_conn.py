@@ -1,7 +1,9 @@
 """大模型接口（OpenAI 兼容 /v1/chat/completions）。
 
-凭据与超时统一来自 Settings，不再从硬编码字典读取；
-超时、返回结构异常、网络异常都降级为空串并由调用方继续处理。
+- 配置由流水线的 transport_config 显式注入，不再读取另一份全局配置；
+- 整个批次复用一个 aiohttp ClientSession（连接池），不再逐条新建连接；
+- 超时 / 网络异常按 AC_MODEL_MAX_RETRIES 退避重试，耗尽或返回结构异常降级为空串；
+- aiohttp 惰性导入：全离线回归测试不需要安装第三方网络栈。
 """
 
 from __future__ import annotations
@@ -10,60 +12,78 @@ import asyncio
 import logging
 from typing import Callable, List
 
-import aiohttp
-
-from ai_comment.settings import get_settings
-
 logger = logging.getLogger(__name__)
 
 
-async def inner_model_api(sys_content: str, user_content: str):
-    settings = get_settings()
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {settings.model.api_key}"
-    }
-    post_data = {
-        "model": settings.model.name,
-        "messages": [
-            {"role": "system", "content": sys_content},
-            {"role": "user", "content": user_content}
-        ],
-        "temperature": settings.model.temperature
-    }
+class ModelClient:
+    """可调用的批次级模型客户端，用完需 await aclose()。"""
 
-    conn = aiohttp.TCPConnector(verify_ssl=False)
-    timeout = aiohttp.ClientTimeout(total=settings.model.timeout_seconds)
-    res_data = ""
-    async with aiohttp.ClientSession(connector=conn, timeout=timeout) as client:
-        retries = max(1, settings.model.max_retries)
-        while retries > 0:
+    def __init__(self, config: dict):
+        self._config = config
+        self._session = None
+
+    async def _ensure_session(self):
+        if self._session is None:
+            import aiohttp  # 惰性导入：离线测试不依赖网络栈
+
+            connector = aiohttp.TCPConnector(verify_ssl=False)
+            timeout = aiohttp.ClientTimeout(total=float(self._config["MODEL_TIMEOUT_SECONDS"]))
+            self._session = aiohttp.ClientSession(connector=connector, timeout=timeout)
+        return self._session
+
+    async def __call__(self, sys_content: str, user_content: str) -> str:
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._config['MODEL_KEY']}",
+        }
+        post_data = {
+            "model": self._config["MODEL_NAME"],
+            "messages": [
+                {"role": "system", "content": sys_content},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": self._config["MODEL_TEMPERATURE"],
+        }
+        max_retries = max(1, int(self._config["MODEL_MAX_RETRIES"]))
+
+        for attempt in range(1, max_retries + 1):
             try:
-                async with client.post(settings.model.base_url, json=post_data, headers=headers) as response:
+                session = await self._ensure_session()
+                async with session.post(
+                    self._config["BASE_URL"], json=post_data, headers=headers
+                ) as response:
+                    response.raise_for_status()
                     payload = await response.json()
-                    res_data = payload['choices'][0]['message']['content']
-                break
-            except asyncio.TimeoutError:
-                logger.error("TimeoutError，模型地址 %s", settings.model.base_url)
+                return payload["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                # 返回结构异常，重试无意义，直接降级
+                logger.error("模型返回结构异常（第 %d 次）: %s", attempt, exc)
                 return ""
-            except KeyError:
-                logger.error("KeyError，返回结构异常 sys_content=%s user_content=%s res_data=%s",
-                             sys_content, user_content, res_data)
-                return ""
-            except Exception as e:
-                logger.exception("大模型报错: %s", e)
-                return ""
-            finally:
-                retries -= 1
+            except (asyncio.TimeoutError, TimeoutError):
+                logger.warning("模型请求超时（第 %d/%d 次），地址 %s",
+                               attempt, max_retries, self._config["BASE_URL"])
+            except Exception as exc:
+                logger.warning("模型请求失败（第 %d/%d 次）: %s", attempt, max_retries, exc)
 
-    return res_data
+            if attempt < max_retries:
+                await asyncio.sleep(min(2 ** (attempt - 1), 8))
+
+        logger.error("模型请求重试耗尽（%d 次），降级为空串", max_retries)
+        return ""
+
+    async def aclose(self) -> None:
+        if self._session is not None:
+            await self._session.close()
+            self._session = None
 
 
-async def async_llm_batch_queries(model_api: Callable, sys_contents: List[str], user_contents: List[str]):
-    results = await asyncio.gather(*(model_api(sys_content, user_content)
-                                     for sys_content, user_content in zip(sys_contents, user_contents)))
-    return results
+def make_model_api(config: dict) -> ModelClient:
+    """由运行时配置构造批次级模型客户端。"""
+    return ModelClient(config)
 
 
-if __name__ == '__main__':
-    ...
+async def async_llm_batch_queries(model_api: Callable, sys_contents: List[str],
+                                  user_contents: List[str]) -> list:
+    return list(await asyncio.gather(*(model_api(sys_content, user_content)
+                                       for sys_content, user_content
+                                       in zip(sys_contents, user_contents))))

@@ -25,7 +25,7 @@ INPUT_COLUMNS: tuple = (
 # 输出列：与输入同为 20 列，仅「评语」列内容被替换为结构化 JSON 字符串
 OUTPUT_COLUMNS: tuple = INPUT_COLUMNS
 
-# QaOutputBase.__str__ 的属性顺序（输出列顺序的唯一实现处）
+# 输出列顺序的唯一事实源：QaOutputBase.__str__ 直接遍历本常量
 OUTPUT_FIELDS: tuple = (
     "op_time", "city_id", "city_name", "county_id", "county_name",
     "channel_id", "channel_name", "recopid",

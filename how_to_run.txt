@@ -11,7 +11,7 @@ ai_comment 容器运行说明
   都在宿主机，容器删掉数据不丢。
 
   如需可分发的镜像包，由部署方自行 `docker save` 导出；仓库本身不附带
-  可直接 docker load 的 tar 包。镜像责任人：<待指定>。
+  可直接 docker load 的 tar 包。镜像责任人：部署方。
 
 
 1. 前置条件
@@ -93,8 +93,11 @@ ai_comment 容器运行说明
   容器时区必须是 Asia/Shanghai。
 
 
-6. 不经容器直接运行
---------------------
+6. 不经容器直接运行（开发 / 补跑，Python >= 3.11）
+------------------------------------------------
+  生产部署口径为容器挂载整个项目；裸机以 pip install -e . 为准，
+  普通 pip install . 会使 .env 与相对目录解析错位。
+
   pip install -r requirements.txt        # 或 pip install -e .
   cp .env.example .env && vi .env
   python -m ai_comment --check          # 配置自检

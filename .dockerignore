@@ -7,9 +7,6 @@ __pycache__
 *.pyo
 *.tar
 *.zip
-*.db
-*.db-wal
-*.db-shm
 .env
 inbox/
 output/

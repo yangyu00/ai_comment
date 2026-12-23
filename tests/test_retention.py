@@ -58,6 +58,19 @@ class RetentionTest(unittest.TestCase):
         result = cleanup(replace(self.settings, local_input_dir=self.root / "missing"), now=self.now)
         self.assertEqual(result["candidates"], [])
 
+    def test_custom_naming_contract_is_honored(self):
+        custom = replace(self.settings,
+                         input_prefix="X", output_prefix_csv="Y",
+                         file_main_suffix="dat", retention_dry_run=False)
+        (self.inbox / "X20200101000000.dat").write_text("old", encoding="utf-8")
+        (self.output / "Y20200101000000.dat").write_text("old", encoding="utf-8")
+        (self.inbox / "F0921920200101000000.csv").write_text("legacy", encoding="utf-8")
+        result = cleanup(custom, now=self.now)
+        self.assertEqual(len(result["removed"]), 2)
+        self.assertFalse((self.inbox / "X20200101000000.dat").exists())
+        self.assertFalse((self.output / "Y20200101000000.dat").exists())
+        self.assertTrue((self.inbox / "F0921920200101000000.csv").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

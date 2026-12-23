@@ -1,12 +1,12 @@
-"""顺序调度器：顺序执行、失败即停、装饰器约束（离线）。"""
+"""顺序调度器：顺序执行、失败即停并上抛、可等待启动、装饰器约束（离线）。"""
 
 from __future__ import annotations
 
 import asyncio
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from ai_comment.tools.scheduler import SequentialTaskScheduler, schedule_at
+from ai_comment.tools.scheduler import BatchFailedError, SequentialTaskScheduler, schedule_at
 
 
 class SequentialSchedulerTest(unittest.TestCase):
@@ -18,15 +18,14 @@ class SequentialSchedulerTest(unittest.TestCase):
             return tag
 
         scheduler = SequentialTaskScheduler()
-        trigger = datetime(2025, 12, 21, 18, 0)
         scheduler.create_batch(
             tasks=[(one, ("a",), {}), (one, ("b",), {}), (one, ("c",), {})],
-            trigger_time=trigger,
+            trigger_time=datetime(2025, 12, 21, 18, 0),
         )
         asyncio.run(scheduler.start_sync())
         self.assertEqual(calls, ["a", "b", "c"])
 
-    def test_failure_stops_batch(self):
+    def test_failure_stops_batch_and_raises(self):
         calls = []
 
         async def ok(tag):
@@ -40,9 +39,26 @@ class SequentialSchedulerTest(unittest.TestCase):
             tasks=[(ok, ("a",), {}), (bad, (), {}), (ok, ("c",), {})],
             trigger_time=datetime(2025, 12, 21, 18, 0),
         )
-        asyncio.run(scheduler.start_sync())
+        with self.assertRaises(BatchFailedError) as ctx:
+            asyncio.run(scheduler.start_sync())
+        self.assertIsInstance(ctx.exception.cause, RuntimeError)
         self.assertEqual(calls, ["a"])
         self.assertEqual(scheduler.get_batch_status("2025-12-21"), {"status": "not_found"})
+
+    def test_start_async_is_awaitable(self):
+        done = []
+
+        async def slow():
+            await asyncio.sleep(0.05)
+            done.append(1)
+
+        async def go():
+            scheduler = SequentialTaskScheduler()
+            scheduler.create_batch([(slow, (), {})], datetime(2025, 12, 21))
+            await scheduler.start_async()
+            return bool(done)
+
+        self.assertTrue(asyncio.run(go()))
 
     def test_schedule_at_requires_coroutine_function(self):
         with self.assertRaises(TypeError):

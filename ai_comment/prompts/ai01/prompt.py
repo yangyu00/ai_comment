@@ -1,8 +1,4 @@
-import json
-import re
-
-from ai_comment.tools._template import Template
-import ast
+from string import Template
 
 from ai_comment.prompts.base_template.base_qa_io import QaInputBase, QaOutputBase
 
@@ -68,39 +64,8 @@ class QaInput(QaInputBase):
         return QaInput._convert2phrase("服务", suffix_rule, rank_pct)
 
 
-class QaOutput(QaOutputBase):
-    def __init__(self, qa_input: QaInput, *res):
-        super().__init__(qa_input, *res)
-        self.comment = ""
-
-    def parse(self, llm_result: str, json_mode=True):
-        if json_mode:
-            mirror_dict = {
-                "comment": "comment"
-            }
-            self._parse(llm_result, mirror_dict)
-        else:
-            llm_result = llm_result.replace(":", "：")
-            ability_match = re.search(r"能力定位：(.*?)(?=\n|$)", llm_result, re.DOTALL)
-            ability_content = ability_match.group(1).strip() if ability_match else ""
-
-            data_match = re.search(r"关键数据参照：(.*?)(?=\n|$)", llm_result, re.DOTALL)
-            data_content = data_match.group(1).strip() if data_match else ""
-
-            training_match = re.search(r"针对性训练建议：(.*?)(?=\n|$)", llm_result, re.DOTALL)
-            training_content = training_match.group(1).strip() if training_match else ""
-
-            json_output = {
-                "title1": "能力定位",
-                "content1": f"{ability_content}",
-                "title2": "关键数据",
-                "content2": f"{data_content}",
-                "title3": "训练建议",
-                "content3": f"{training_content}",
-
-
-            }
-            setattr(self, "comment", json.dumps(json_output, ensure_ascii=False))
+# 三段式解析与 20 列输出已统一在基类，口径差异只在 QaInput 的评级阈值
+QaOutput = QaOutputBase
 
 
 sys_prompt = """
