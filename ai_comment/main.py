@@ -1,59 +1,16 @@
 # -*- coding: utf-8 -*-
-import os
-from datetime import datetime, timedelta
-from tasks.ai_comment import ai_comment
-import asyncio
-from config import scheduler_config, QA_config, file_config, sftp_connect_config, llm_config
-from tasks.sftp_service import sftp_get, sftp_put
-from tools.scheduler import schedule_at, SequentialTaskScheduler
+"""兼容入口：等价于项目根执行 ``python -m ai_comment``（常驻每日调度）。
 
+新的统一入口见 ai_comment/cli.py；本文件仅保留旧部署命令的可用性。
+"""
 
-scheduler = SequentialTaskScheduler()
+import sys
+from pathlib import Path
 
+# 兼容 shim：允许仍从 ai_comment/ 目录内执行 `python main.py`
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-@schedule_at(hour=scheduler_config["UPDATE_HOUR"],
-             minute=scheduler_config["UPDATE_MINUTE"],
-             second=scheduler_config["UPDATE_SECOND"],
-             day_of_month=scheduler_config["UPDATE_DAY_OF_MONTH"])
-async def main():
-    # 设置触发时间, 延时n秒触发
-    now = datetime.now()
-    trigger_time = datetime(
-        now.year, now.month, now.day,
-        scheduler_config["UPDATE_HOUR"],
-        scheduler_config["UPDATE_MINUTE"],
-        scheduler_config["UPDATE_SECOND"]
-    ) + timedelta(seconds=scheduler_config["DELAY_SECOND"])
-
-    transport_cfg = {
-        "trigger_time": trigger_time,
-        **QA_config,
-        **file_config,
-        **sftp_connect_config,
-        **llm_config
-    }
-
-    task_pipeline = [
-        (sftp_get, (transport_cfg,), {}),
-        (ai_comment, (transport_cfg,), {}),
-        (sftp_put, (transport_cfg,), {})
-    ]
-
-    scheduler.create_batch(
-        tasks=task_pipeline,
-        trigger_time=trigger_time
-    )
-
-    # 启动调度器
-    await scheduler.start_async()
-
+from ai_comment.cli import main  # noqa: E402
 
 if __name__ == "__main__":
-    try:
-        os.makedirs(file_config["LOCAL_INPUT_DIR"], exist_ok=True)
-        os.makedirs(file_config["LOCAL_OUTPUT_DIR"], exist_ok=True)
-    except OSError as error:
-        print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} 创建目录时出错: {error}")
-
-    asyncio.run(main())
-
+    raise SystemExit(main())

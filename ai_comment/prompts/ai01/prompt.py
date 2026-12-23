@@ -1,10 +1,10 @@
 import json
 import re
 
-from tools._template import Template
+from ai_comment.tools._template import Template
 import ast
 
-from prompts.base_template.base_qa_io import QaInputBase, QaOutputBase
+from ai_comment.prompts.base_template.base_qa_io import QaInputBase, QaOutputBase
 
 
 type_ids = ['1']

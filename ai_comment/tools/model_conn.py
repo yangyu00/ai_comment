@@ -1,57 +1,58 @@
-import os
-import sys
-from datetime import datetime
+"""大模型接口（OpenAI 兼容 /v1/chat/completions）。
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+凭据与超时统一来自 Settings，不再从硬编码字典读取；
+超时、返回结构异常、网络异常都降级为空串并由调用方继续处理。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Callable, List
 
 import aiohttp
-import traceback
-import asyncio
-from typing import Callable, List
-from config import llm_config
+
+from ai_comment.settings import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 async def inner_model_api(sys_content: str, user_content: str):
+    settings = get_settings()
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {llm_config['MODEL_KEY']}"
+        "Authorization": f"Bearer {settings.model.api_key}"
     }
     post_data = {
-        "model": llm_config['MODEL_NAME'],
+        "model": settings.model.name,
         "messages": [
             {"role": "system", "content": sys_content},
             {"role": "user", "content": user_content}
         ],
-        "temperature": 0
+        "temperature": settings.model.temperature
     }
 
     conn = aiohttp.TCPConnector(verify_ssl=False)
-    async with aiohttp.ClientSession(connector=conn) as client:
-        retries = 3
+    timeout = aiohttp.ClientTimeout(total=settings.model.timeout_seconds)
+    res_data = ""
+    async with aiohttp.ClientSession(connector=conn, timeout=timeout) as client:
+        retries = max(1, settings.model.max_retries)
         while retries > 0:
             try:
-                async with client.post(llm_config['BASE_URL'], json=post_data, headers=headers) as response:
-                    res_data = await response.json()
-                    res_data = res_data['choices'][0]['message']['content']
-
+                async with client.post(settings.model.base_url, json=post_data, headers=headers) as response:
+                    payload = await response.json()
+                    res_data = payload['choices'][0]['message']['content']
                 break
-
             except asyncio.TimeoutError:
-                print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                      f"TimeoutError", flush=True)
+                logger.error("TimeoutError，模型地址 %s", settings.model.base_url)
                 return ""
             except KeyError:
-                print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                      f"KeyError, 此时sys_content: {sys_content} "
-                      f"此时user_content: {user_content} "
-                      f"res_data: {res_data} ", flush=True)
+                logger.error("KeyError，返回结构异常 sys_content=%s user_content=%s res_data=%s",
+                             sys_content, user_content, res_data)
                 return ""
             except Exception as e:
-                print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                      f"大模型报错: {e}", flush=True)
-                traceback.print_exc()
+                logger.exception("大模型报错: %s", e)
                 return ""
-
             finally:
                 retries -= 1
 
@@ -62,6 +63,7 @@ async def async_llm_batch_queries(model_api: Callable, sys_contents: List[str], 
     results = await asyncio.gather(*(model_api(sys_content, user_content)
                                      for sys_content, user_content in zip(sys_contents, user_contents)))
     return results
+
 
 if __name__ == '__main__':
     ...

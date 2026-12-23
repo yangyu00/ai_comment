@@ -1,0 +1,112 @@
+ai_comment 容器运行说明
+=========================
+
+0. 文档口径
+------------
+  本文件只讲「怎么把容器跑起来」。架构、数据契约、配置项、降级与测试口径
+  一律以 README.md 为唯一事实源；两者冲突时以 README.md + run.sh 实际行为为准。
+
+  仓库提供 Dockerfile（基于 python:3.12-slim），运行时镜像不含项目源码：
+  run.sh 把整个项目目录挂载到容器 /app，源码、.env、inbox/、output/
+  都在宿主机，容器删掉数据不丢。
+
+  如需可分发的镜像包，由部署方自行 `docker save` 导出；仓库本身不附带
+  可直接 docker load 的 tar 包。镜像责任人：<待指定>。
+
+
+1. 前置条件
+------------
+  - 已安装 Docker，当前终端用户能执行 docker
+  - Linux / glibc（镜像基于 python:3.12-slim，Alpine musl 不适用）
+  - 镜像已存在：先按第 5 节 build，或由部署方导入镜像包
+  - pandas / aiohttp / paramiko 已装进镜像
+
+
+2. 准备配置
+------------
+  cp .env.example .env && vi .env
+
+  跑分析 / 每日调度需要 6 项凭据：
+    AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD（端口默认 22）
+    AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
+
+  .env 放项目根目录即可；也可以不建 .env，改用 -e 传环境变量。
+  .env 只在进程启动时读一次，改完必须重启容器（见第 4 节）。
+  校验命令：python -m ai_comment --check （只查配置与路径，不连外部服务）
+
+
+3. 用 run.sh 启动（推荐）
+--------------------------
+  chmod +x run.sh
+
+  ./run.sh                       # 默认 schedule，后台常驻每日调度
+  ./run.sh all                   # 同上（别名）
+  ./run.sh once 2025-12-21       # 立即跑一次（自动前台）
+  ./run.sh once 2025-12-21 --spec 2   # 只跑第 2 步（评语生成）
+  ./run.sh cleanup               # 只做保留期清理（自动前台）
+  ./run.sh test                  # 跑离线回归测试（自动前台）
+  ./run.sh shell                 # 进容器 /bin/sh（自动前台）
+  ./run.sh logs                  # 跟踪容器日志，不停止容器
+  ./run.sh stop                  # 归档日志后停止并删除容器
+  ./run.sh help                  # 显示完整用法
+
+  DETACH=0 ./run.sh schedule     # 前台运行，实时日志
+  STARTUP_CHECK_SECONDS=0 ./run.sh   # 关闭启动后的秒退自检
+  RESTART_POLICY=no ./run.sh     # 关闭长驻容器的自动拉起（默认 unless-stopped）
+  DOCKER_LOG_LIMIT=0 ./run.sh    # daemon 非 json-file 驱动时关闭 --log-opt
+
+  ./run.sh help 是参数与环境变量的完整清单，增改模式请同步改 usage()。
+
+
+4. 容器命名、日志与清理（与 run.sh 一致）
+------------------------------------------
+  * run.sh 固定使用 --name ai_comment（可用 CONTAINER_NAME 覆盖）。
+  * 后台模式（DETACH=1，默认）**不加 --rm**：启动失败时容器与日志都保留，
+    可直接 docker logs / ./run.sh logs 排查；排查完用 ./run.sh stop 清理。
+    再次启动会自动归档上次退出容器的日志、删除旧容器后重建，不挡重启。
+  * 前台模式（DETACH=0）才加 --rm -i（有 TTY 时再加 -t），退出即自动清理。
+  * 日志归档路径默认 <项目根>/output/run.log，可用 AC_RUN_LOG 覆盖；
+    ./run.sh stop 会先把 docker logs --timestamps 追加进去再删容器。
+    run.log 超过 RUN_LOG_MAX_BYTES（默认 20 MiB）只保留最近一半，不会无限增长。
+  * 长驻模式（schedule / all）+ 后台启动默认带 --restart unless-stopped：
+    进程意外退出由 Docker 拉起；启动自检会读 RestartCount，>0 时告警崩溃循环。
+    同时带 --log-opt max-size=10m --log-opt max-file=3 限制容器 json-file 日志。
+  * once / cleanup / test / shell 未显式设置 DETACH 时自动保持前台，
+    也不加重启策略，跑完即止。
+
+
+5. 自行构建 / 导出镜像
+------------------------
+  docker build \
+    --build-arg HOST_UID="$(id -u)" \
+    --build-arg HOST_GID="$(id -g)" \
+    --build-arg HOST_USER="$(id -un)" \
+    -t ai_comment:runtime .
+
+  docker save -o ai_comment_runtime.tar ai_comment:runtime
+  # 换机器后：docker load -i ai_comment_runtime.tar
+
+  镜像内：装 requirements.txt（pandas / aiohttp / paramiko）、tzdata、
+  创建与宿主机同 uid/gid 的非 root 账号、切到该账号、WORKDIR /app、
+  TZ=Asia/Shanghai。run.sh 又用 --user $(id -u):$(id -g) 显式覆盖，
+  避免 output/ 出现 root 属主。调度与文件名日期均按进程本地时间触发，
+  容器时区必须是 Asia/Shanghai。
+
+
+6. 不经容器直接运行
+--------------------
+  pip install -r requirements.txt        # 或 pip install -e .
+  cp .env.example .env && vi .env
+  python -m ai_comment --check          # 配置自检
+  python -m ai_comment                  # 常驻每日调度
+  python -m ai_comment --once 2025-12-21 --spec 2
+  python -m unittest discover -s tests -v
+
+
+7. 常见问题
+------------
+  Q: 启动秒退？        ./run.sh logs，或 less output/run.log；修完 ./run.sh stop
+                        后重新 ./run.sh（旧容器日志会自动归档）。
+  Q: 缺配置？          退出码 2 并打印缺少的键名；--check 可提前自检。
+  Q: output/ 权限错误？ 确认宿主机项目目录属主是 $(id -u):$(id -g)。
+  Q: 怎么确认非 root？ ./run.sh shell 后执行 id，应输出与宿主机一致的 uid/gid。

@@ -1,5 +1,5 @@
 import os
-from tools.utils import abs_import
+from ai_comment.tools.utils import abs_import
 
 
 class PromptObjectGen:

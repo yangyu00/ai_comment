@@ -1,13 +1,20 @@
+"""通用工具：JSON 容错解析、动态导入、异步异常装饰器。"""
+
+from __future__ import annotations
+
 import asyncio
 import functools
 import importlib
-import re
 import json
+import logging
+import re
 import traceback
 from datetime import datetime
+from typing import Union, Callable, List
 
 import pandas as pd
-from typing import Union, Callable, List
+
+logger = logging.getLogger(__name__)
 
 
 def de_think(ori_input: str) -> str:
@@ -29,7 +36,7 @@ def load_json(ori_input: str) -> Union[dict, str]:
             json_content = match.group()
 
     if json_content is None:
-        print(f"无法解析的数据: {ori_input}")
+        logger.warning("无法解析的数据: %s", ori_input)
         return ""
 
     retry_times = 3
@@ -38,7 +45,7 @@ def load_json(ori_input: str) -> Union[dict, str]:
             try:
                 json_res = json.loads(json_content)
                 return json_res
-            except:
+            except Exception:
                 continue
             finally:
                 retry_times -= 1
@@ -48,10 +55,9 @@ def load_json(ori_input: str) -> Union[dict, str]:
                 json_content = (json_content.replace('“', '"')
                                 .replace('”', '"')
                                 .replace('：', ':'))
-
                 json_res = json.loads(json_content)
                 return json_res
-            except:
+            except Exception:
                 continue
             finally:
                 retry_times -= 1
@@ -61,16 +67,15 @@ def load_json(ori_input: str) -> Union[dict, str]:
                 json_content = (json_content.replace('“', '"')
                                 .replace('”', '"')
                                 .replace('：', ':'))
-
                 pattern = r':\s*"(.*)"\s*(?=,|\n)'
                 json_content = re.sub(pattern, lambda matched: matched.group(1).replace('"', ''), json_content)
                 json_res = json.loads(json_content)
                 return json_res
-            except:
+            except Exception:
                 continue
             finally:
                 retry_times -= 1
-    print(f"无法解析的数据: {ori_input}")
+    logger.warning("无法解析的数据: %s", ori_input)
     return ""
 
 
@@ -128,9 +133,8 @@ def async_error_handler(on_error=None):
             try:
                 return await func(*args, **kwargs)
             except Exception as e:
-                print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                      f"{func.__name__} 执行出错: {str(e)}", flush=True)
-                traceback.print_exc()
+                logger.error("%s 执行出错: %s", func.__name__, str(e))
+                logger.debug(traceback.format_exc())
                 if on_error:
                     await on_error(e)
                 return None

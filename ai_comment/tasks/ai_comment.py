@@ -1,21 +1,24 @@
+"""阶段一：逐条生成绩效评语并写出 WA0285 明细文件。"""
+
+from __future__ import annotations
+
 import asyncio
+import importlib
+import logging
+import math
 import os
-import sys
 from datetime import datetime
 from typing import Optional
 
 import pandas as pd
-import math
-import importlib
 
-from config import QA_config, file_config, llm_config
+from ai_comment.config import QA_config, file_config, llm_config
+from ai_comment.tools.model_conn import inner_model_api as model_api, async_llm_batch_queries
+from ai_comment.tools.utils import async_error_handler
+from ai_comment import prompts
+from ai_comment.prompts.base_template.base_op import PromptObjectGen
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from tools.model_conn import inner_model_api as model_api, async_llm_batch_queries
-from tools.utils import async_error_handler
-import prompts
-from prompts.base_template.base_op import PromptObjectGen
+logger = logging.getLogger(__name__)
 
 
 def is_nan(value):
@@ -28,7 +31,6 @@ def is_nan(value):
 def nan_to_empty(value):
     if value is None or (isinstance(value, float) and is_nan(value)):
         return ''
-
     return value
 
 
@@ -49,29 +51,18 @@ async def ai_comment(config):
 
     # 待输入文件路径
     input_fn = os.path.join(LOCAL_INPUT_DIR, f"{INPUT_PREFIX}{file_inner_time_str}.{FILE_MAIN_SUFFIX}")
-    print()
     if not os.path.exists(input_fn):
+        logger.warning("输入文件不存在，跳过本轮: %s", input_fn)
         return None
 
-    print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-          f"文件 {input_fn} 解析中...", flush=True)
+    logger.info("文件 %s 解析中...", input_fn)
 
-    # 第一阶段，单条文本分析
-    # 1. 创建输出csv文件，并设置标题头
+    # 创建输出 csv 文件（无表头，Tab 分隔）
     csv_output_path = os.path.join(LOCAL_OUTPUT_DIR, f"{OUTPUT_PREFIX_CSV}{file_inner_time_str}.csv")
-
-    # 输出文件
-    # df = pd.DataFrame(columns=["数据日期", "地市编码", "地市名称", "区县编码", "区县名称", "厅店编码", "厅店名称", "工号",
-    #                            "等效产能", "等效产能同类型厅排名", "外拓产能", "外拓产能同类型厅排名",
-    #                            "触点转化", "触点转化同类型厅排名", "邀约产能", "邀约产能同类型厅排名",
-    #                            "平均受理时长", "平均受理时长同类型厅排名",
-    #                            "评语", "身份标识"])
-    # df.to_csv(csv_output_path, index=False, sep='\t')
-    with open(csv_output_path, 'w') as f:
+    with open(csv_output_path, 'w', encoding='utf-8'):
         pass
 
-    print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-          f"单条对话分析中...，输出至 {csv_output_path}", flush=True)
+    logger.info("单条对话分析中...，输出至 %s", csv_output_path)
 
     with open(csv_output_path, mode='a', newline='', encoding='utf-8') as csv_file:
         for df_input in pd.read_csv(input_fn, chunksize=BATCH_SIZE, header=None, sep="\t", dtype=str):
@@ -95,12 +86,7 @@ async def ai_comment(config):
                 one_output.parse(one_llm_result, json_mode=False)
                 csv_file.write(f"{one_output}\n")
 
-    print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-          f"已完成文件解析", flush=True)
-    # print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-    #       f"去除 {csv_output_path} 文件的header行", flush=True)
-    # df = pd.read_csv(csv_output_path, skiprows=1, header=None, sep='\t', dtype=str)
-    # df.to_csv(csv_output_path, index=False, header=False, sep='\t')
+    logger.info("已完成文件解析")
 
 
 if __name__ == "__main__":

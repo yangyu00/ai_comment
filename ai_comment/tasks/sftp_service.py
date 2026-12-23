@@ -1,14 +1,22 @@
 # -*- coding: utf-8 -*-
+"""SFTP 取数与回传：两次回传分别由阶段一、阶段二完成时触发。"""
+
+from __future__ import annotations
+
+import asyncio
 import gc
+import logging
 import os
 import traceback
 from datetime import datetime
+
 import paramiko
-import asyncio
+
+logger = logging.getLogger(__name__)
 
 
 async def sftp_get(config):
-    """每天固定时间激活，并尝试拉取远端文件"""
+    """每天固定时间激活，并尝试拉取远端文件。"""
     await asyncio.sleep(3)
     trigger_time = config["trigger_time"]
     interval_seconds = config["INTERVAL_SECONDS"]
@@ -27,18 +35,15 @@ async def sftp_get(config):
         now = datetime.now()
         if now < trigger_time:
             wait_seconds = (trigger_time - now).total_seconds()
-            print(f"{now.strftime('%Y-%m-%d %H:%M:%S')} 早于 {trigger_time.strftime('%Y-%m-%d %H:%M:%S')}, "
-                  f"sftp_get将休眠 {wait_seconds}秒")
+            logger.info("早于 %s, sftp_get 将休眠 %.0f 秒",
+                        trigger_time.strftime('%Y-%m-%d %H:%M:%S'), wait_seconds)
             await asyncio.sleep(wait_seconds)
 
-        print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-              f"sftp_get任务激活中...")
+        logger.info("sftp_get 任务激活中...")
 
         # 如果本地不存在待处理文件，或待处理文件为空文件
         if not os.path.exists(local_avl_path) or os.path.getsize(local_avl_path) == 0:
-            print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                  f"待处理文件未存在本地，尝试从远端拉取文件，远端文件路径: {remote_avl_path}")
-            # 第一步，使用sftp拉取文件到本地
+            logger.info("待处理文件未存在本地，尝试从远端拉取，远端路径: %s", remote_avl_path)
             try:
                 ssh = paramiko.SSHClient()
                 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -47,15 +52,12 @@ async def sftp_get(config):
                             config['SFTP_USERNAME'],
                             config['SFTP_PASSWORD'])
                 sftp = ssh.open_sftp()
-                sftp.stat(remote_avl_path)  # 如果远端文件不存在，raise IOError, 跳过下面的get方法
-                sftp.get(remote_avl_path, local_avl_path)  # get方法在远端文件不存在或下载失败时，会报错，但仍会在本地生成空文件
+                sftp.stat(remote_avl_path)  # 远端文件不存在时 raise IOError
+                sftp.get(remote_avl_path, local_avl_path)
             except IOError as io_error:
-                print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                      f"ERROR:: 连接失败或远端目标文件不存在 {io_error}", flush=True)
+                logger.error("连接失败或远端目标文件不存在 %s", io_error)
             except Exception as e:
-                exc = traceback.format_exc()
-                print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                      f"ERROR:: {e}\n" + exc, flush=True)
+                logger.error("SFTP 拉取异常: %s\n%s", e, traceback.format_exc())
             finally:
                 if 'sftp' in locals():
                     sftp.close()
@@ -63,17 +65,12 @@ async def sftp_get(config):
                     ssh.close()
 
         if not os.path.exists(local_avl_path) or os.path.getsize(local_avl_path) == 0:
-            print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                  f"文件拉取失败，等待{interval_seconds}秒后重试...", flush=True)
+            logger.warning("文件拉取失败，等待 %s 秒后重试...", interval_seconds)
             await asyncio.sleep(interval_seconds)
-
             retry_times -= 1
             continue
 
-        # 如果本地存在待处理文件
-        print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-              f"现本地存在待处理文件，本地文件路径: {local_avl_path}")
-
+        logger.info("现本地存在待处理文件，本地路径: %s", local_avl_path)
         break
 
 
@@ -97,18 +94,13 @@ async def sftp_put(config):
 
         if os.path.exists(local_csv_output_path):
             sftp.put(local_csv_output_path, remote_csv_output_path)
-            print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
-                  f"传输 {local_csv_output_path} 完成")
+            logger.info("传输 %s 完成", local_csv_output_path)
 
     except Exception as e:
-        exc = traceback.format_exc()
-        print(f'ERROR:: {e}\n' + exc, flush=True)
+        logger.error("SFTP 回传异常: %s\n%s", e, traceback.format_exc())
     finally:
         if 'sftp' in locals():
             sftp.close()
         if 'ssh' in locals():
             ssh.close()
-
         gc.collect()
-
-

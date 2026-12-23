@@ -8,6 +8,9 @@ from enum import Enum
 import traceback
 import inspect
 import functools
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class TaskStatus(Enum):
@@ -74,7 +77,7 @@ class SequentialTaskScheduler:
         )
 
         heapq.heappush(self._scheduled_batches, batch)
-        print(f"新的批任务已于 {trigger_time.strftime('%Y-%m-%d %H:%M:%S')} 创建")
+        logger.info(f"新的批任务已于 {trigger_time.strftime('%Y-%m-%d %H:%M:%S')} 创建")
 
     async def _execute_batch(self, batch: ScheduledBatch):
         """按顺序执行批次中的所有任务"""
@@ -82,38 +85,38 @@ class SequentialTaskScheduler:
         trigger_date = batch.trigger_time.strftime("%Y-%m-%d")
         self._running_batches[trigger_date] = batch
 
-        print(f"\n{'=' * 50}")
-        print(f"开始执行批次 {trigger_date} 任务")
-        print(f"{'=' * 50}")
+        logger.info(f"\n{'=' * 50}")
+        logger.info(f"开始执行批次 {trigger_date} 任务")
+        logger.info(f"{'=' * 50}")
 
         try:
             for i, task in enumerate(batch.tasks):
                 task.start_time = datetime.now()
                 task.status = TaskStatus.RUNNING
 
-                print(f"执行 {trigger_date} 任务 {i + 1}/{len(batch.tasks)}")
-                print(f"函数: {task.func.__name__}")
-                print(f"开始时间: {task.start_time.strftime('%Y-%m-%d %H:%M:%S')}")
+                logger.info(f"执行 {trigger_date} 任务 {i + 1}/{len(batch.tasks)}")
+                logger.info(f"函数: {task.func.__name__}")
+                logger.info(f"开始时间: {task.start_time.strftime('%Y-%m-%d %H:%M:%S')}")
 
                 try:
                     result = await task.func(*task.args, **task.kwargs)
                     task.result = result
                     task.status = TaskStatus.COMPLETED
-                    print(f" 任务完成")
-                    print(f" 结果: {result}")
+                    logger.info(f" 任务完成")
+                    logger.info(f" 结果: {result}")
 
                 except Exception as e:
                     task.status = TaskStatus.FAILED
                     task.exception = e
-                    print(f"任务失败: {e}")
-                    print(f"{trigger_date} 任务因失败而停止")
+                    logger.info(f"任务失败: {e}")
+                    logger.info(f"{trigger_date} 任务因失败而停止")
                     break
 
                 finally:
                     task.end_time = datetime.now()
                     if task.start_time and task.end_time:
                         duration = (task.end_time - task.start_time).total_seconds()
-                        print(f"{trigger_date}任务 耗时: {duration:.3f}秒")
+                        logger.info(f"{trigger_date}任务 耗时: {duration:.3f}秒")
 
                 # 任务间可以添加延迟
                 if i < len(batch.tasks) - 1:
@@ -129,10 +132,10 @@ class SequentialTaskScheduler:
             failed = sum(1 for t in batch.tasks if t.status == TaskStatus.FAILED)
             cancelled = sum(1 for t in batch.tasks if t.status == TaskStatus.PENDING)
 
-            print(f"\n{'=' * 50}")
-            print(f"{trigger_date}任务 执行完成")
-            print(f"  成功: {completed}, 失败: {failed}, 未执行: {cancelled}")
-            print(f"{'=' * 50}\n")
+            logger.info(f"\n{'=' * 50}")
+            logger.info(f"{trigger_date}任务 执行完成")
+            logger.info(f"  成功: {completed}, 失败: {failed}, 未执行: {cancelled}")
+            logger.info(f"{'=' * 50}\n")
 
     async def start_async(self):
         """启动调度器"""
@@ -206,7 +209,7 @@ def schedule_at(
         async def wrapper(*args, **kwargs):
             while True:
                 now = datetime.now()
-                print(f" ===================== {now.strftime('%Y-%m-%d %H:%M:%S')} ===================== ")
+                logger.info(f" ===================== {now.strftime('%Y-%m-%d %H:%M:%S')} ===================== ")
 
                 # 计算下次运行时间
                 if day_of_month is None:
@@ -267,7 +270,7 @@ def schedule_at(
                 try:
                     await func(*args, **kwargs)
                 except Exception as e:
-                    print(f"任务执行失败: {e}")
+                    logger.info(f"任务执行失败: {e}")
                     # 失败后等待10分钟再重试
                     await asyncio.sleep(600)
 

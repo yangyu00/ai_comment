@@ -2,7 +2,7 @@ import ast
 import json
 from abc import ABC, abstractmethod
 
-from tools.utils import json_output_format
+from ai_comment.tools.utils import json_output_format
 
 
 # position <int, 1: 营业员 2: 单厅店总 3: 多厅店总>

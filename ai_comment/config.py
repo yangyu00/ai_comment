@@ -1,64 +1,67 @@
-import os
+"""遗留字典配置层：由 ai_comment.settings 投影而来，源码不再含明文凭据。
 
-# scheduler配置
-scheduler_config = {
-    "UPDATE_HOUR": 17,  # 每天18点触发
-    "UPDATE_MINUTE": 55,
-    "UPDATE_SECOND": 0,
-    "UPDATE_DAY_OF_MONTH": None,
-    "DELAY_SECOND": 300
-}
+新代码请直接使用 ``Settings`` / ``settings.transport_config()``；
+本模块仅为仍以 ``from config import ...`` 引用的旧脚本保留兼容。
+"""
 
+from __future__ import annotations
 
-# 业务配置
-QA_config = {
-    "TYPE_IDS": ['1', '2', '3'],
-    "BATCH_SIZE": 12
-}
+from ai_comment.settings import get_settings
 
 
-# SFTP配置
-file_config = {
-    "INPUT_PREFIX": "F09219",
-    "OUTPUT_PREFIX_CSV": "WA0285",
-    "LOCAL_INPUT_DIR": os.path.join(os.path.dirname(os.path.abspath(__file__)), "avl_origin"),
-    "LOCAL_OUTPUT_DIR": os.path.join(os.path.dirname(os.path.abspath(__file__)), "output"),
-    "REMOTE_INPUT_DIR": "/ftpdata2/data_reverse/wangsi/app_file",
-    "REMOTE_OUTPUT_DIR": "/bassgpfs2/data_reverse/wangsi",
-    "FILE_MAIN_SUFFIX": "csv",
-    "INTERVAL_SECONDS": 600,
-    "RETRY_TIMES": 120
-}
+def _project_settings():
+    s = get_settings()
+
+    scheduler_config = {
+        "UPDATE_HOUR": s.update_hour,
+        "UPDATE_MINUTE": s.update_minute,
+        "UPDATE_SECOND": s.update_second,
+        "UPDATE_DAY_OF_MONTH": s.update_day_of_month,
+        "DELAY_SECOND": s.delay_second,
+    }
+
+    QA_config = {
+        "TYPE_IDS": sorted(s.type_ids),
+        "BATCH_SIZE": s.batch_size,
+    }
+
+    file_config = {
+        "INPUT_PREFIX": s.input_prefix,
+        "OUTPUT_PREFIX_CSV": s.output_prefix_csv,
+        "LOCAL_INPUT_DIR": str(s.local_input_dir),
+        "LOCAL_OUTPUT_DIR": str(s.local_output_dir),
+        "REMOTE_INPUT_DIR": s.remote_input_dir,
+        "REMOTE_OUTPUT_DIR": s.remote_output_dir,
+        "FILE_MAIN_SUFFIX": s.file_main_suffix,
+        "INTERVAL_SECONDS": s.interval_seconds,
+        "RETRY_TIMES": s.retry_times,
+    }
+
+    sftp_connect_config = {
+        "SFTP_HOSTNAME": s.sftp.host,
+        "SFTP_USERNAME": s.sftp.username,
+        "SFTP_PORT": s.sftp.port,
+        "SFTP_PASSWORD": s.sftp.password,
+    }
+
+    mysql_config = {
+        "MYSQL_HOST": s.mysql_host,
+        "MYSQL_USER": s.mysql_user,
+        "MYSQL_PORT": s.mysql_port,
+        "MYSQL_PASSWORD": s.mysql_password,
+        "MYSQL_DB": s.mysql_db,
+        "MYSQL_CHARSET": s.mysql_charset,
+    }
+
+    llm_config = {
+        "BASE_URL": s.model.base_url,
+        "MODEL_NAME": s.model.name,
+        "MODEL_KEY": s.model.api_key,
+    }
+
+    return (scheduler_config, QA_config, file_config,
+            sftp_connect_config, mysql_config, llm_config)
 
 
-sftp_connect_config = {
-    "SFTP_HOSTNAME": "134.80.199.252",
-    "SFTP_USERNAME": "wangsi",
-    "SFTP_PORT": 22,
-    "SFTP_PASSWORD": "W_s173O"
-}
-
-# MySQL配置
-mysql_config = {
-    "MYSQL_HOST": "134.84.22.223",
-    "MYSQL_USER": "root",
-    "MYSQL_PORT": 16308,
-    "MYSQL_PASSWORD": "123456",
-    "MYSQL_DB": "ai_comment_data",
-    "MYSQL_CHARSET": "utf8mb4"
-}
-
-# LLM配置
-llm_config = {
-    "BASE_URL": "http://134.84.255.13:23471/v1/chat/completions",
-    "MODEL_NAME": "Qwen2_5_32B_Instruct",
-    "MODEL_KEY": "sk--eAzNvn_n7UrCvUZPIn5IA"
-}
-
-# 服务启动命令
-# docker run -d -it --net=host --name=marketing_qa -e TZ=Asia/Shanghai
-# -v /app/yangyu/marketing_qa:/home/marketing_qa aicrm:v2 python /home/marketing_qa/main.py
-
-# docker run -d --name mysql-yy -e MYSQL_ROOT_PASSWORD=123456 -e TZ=Aisa/Shanghai -p 16308:3306
-# -v /app/yangyu/data/mysql/conf:/etc/mysql/conf.d -v /app/yangyu/data/mysql/data:/var/lib/mysql
-# -v /app/yangyu/data/mysql/logs:/var/log/mysql mysql:8.0
+(scheduler_config, QA_config, file_config,
+ sftp_connect_config, mysql_config, llm_config) = _project_settings()

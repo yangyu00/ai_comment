@@ -1,0 +1,97 @@
+"""集中配置：默认值、环境变量覆盖、校验与路径工厂（离线）。"""
+
+from __future__ import annotations
+
+import unittest
+from datetime import datetime
+
+from ai_comment.settings import (
+    DEFAULT_TYPE_IDS, ConfigurationError, Settings,
+)
+
+FULL_ENV = {
+    "AC_SFTP_HOST": "sftp.example",
+    "AC_SFTP_USER": "user",
+    "AC_SFTP_PASSWORD": "pwd",
+    "AC_MODEL_BASE_URL": "http://model/v1/chat/completions",
+    "AC_MODEL_NAME": "Qwen",
+    "AC_MODEL_KEY": "key",
+}
+
+
+class SettingsTest(unittest.TestCase):
+    def test_defaults_and_paths(self):
+        s = Settings()
+        self.assertEqual((s.update_hour, s.update_minute, s.update_second), (17, 55, 0))
+        self.assertEqual(s.batch_size, 12)
+        self.assertEqual(s.type_ids, DEFAULT_TYPE_IDS)
+        self.assertEqual(s.local_input_dir.name, "inbox")
+        self.assertEqual(s.local_output_dir.name, "output")
+        dt = datetime(2025, 12, 21)
+        self.assertEqual(s.input_filename(dt), "F0921920251221000000.csv")
+        self.assertEqual(s.output_filename(dt), "WA028520251221000000.csv")
+        self.assertEqual(s.file_inner_time_str(dt), "20251221000000")
+        self.assertTrue(s.remote_input_path(dt).endswith("/F0921920251221000000.csv"))
+        self.assertTrue(s.remote_output_path(dt).endswith("/WA028520251221000000.csv"))
+
+    def test_from_env_overrides_and_transport_config(self):
+        s = Settings.from_env({
+            **FULL_ENV,
+            "AC_UPDATE_HOUR": "18",
+            "AC_BATCH_SIZE": "24",
+            "AC_TYPE_IDS": "1,3",
+            "AC_RETENTION_DRY_RUN": "true",
+            "AC_MODEL_TIMEOUT_SECONDS": "60",
+        })
+        self.assertEqual(s.update_hour, 18)
+        self.assertEqual(s.batch_size, 24)
+        self.assertEqual(s.type_ids, frozenset({"1", "3"}))
+        self.assertTrue(s.retention_dry_run)
+        self.assertEqual(s.model.timeout_seconds, 60.0)
+        cfg = s.transport_config(datetime(2025, 12, 21))
+        for key in ("trigger_time", "TYPE_IDS", "BATCH_SIZE", "INPUT_PREFIX",
+                    "OUTPUT_PREFIX_CSV", "LOCAL_INPUT_DIR", "LOCAL_OUTPUT_DIR",
+                    "REMOTE_INPUT_DIR", "REMOTE_OUTPUT_DIR", "FILE_MAIN_SUFFIX",
+                    "INTERVAL_SECONDS", "RETRY_TIMES", "SFTP_HOSTNAME", "SFTP_PORT",
+                    "SFTP_USERNAME", "SFTP_PASSWORD", "BASE_URL", "MODEL_NAME", "MODEL_KEY"):
+            self.assertIn(key, cfg)
+        self.assertEqual(cfg["TYPE_IDS"], ["1", "3"])
+        self.assertEqual(cfg["SFTP_HOSTNAME"], "sftp.example")
+
+    def test_trigger_time_matches_legacy_math(self):
+        s = Settings.from_env(FULL_ENV)
+        got = s.trigger_time(datetime(2025, 12, 21, 9, 30))
+        self.assertEqual(got, datetime(2025, 12, 21, 18, 0, 0))
+
+    def test_validate_requires_six_credentials(self):
+        with self.assertRaises(ConfigurationError) as ctx:
+            Settings().validate()
+        self.assertIn("AC_SFTP_HOST", str(ctx.exception))
+        self.assertIn("AC_MODEL_KEY", str(ctx.exception))
+        Settings.from_env(FULL_ENV).validate()          # 全凭据通过
+        Settings().validate(strict=False)               # 清理 / 自检模式通过
+
+    def test_validate_ranges(self):
+        cases = [
+            {"AC_UPDATE_HOUR": "24", "AC_UPDATE_MINUTE": "0", "AC_UPDATE_SECOND": "0"},
+            {"AC_UPDATE_MINUTE": "60"},
+            {"AC_BATCH_SIZE": "0"},
+            {"AC_RETENTION_DAYS": "0"},
+            {"AC_MODEL_TIMEOUT_SECONDS": "-1"},
+            {"AC_SFTP_PORT": "0"},
+        ]
+        for extra in cases:
+            with self.subTest(extra=extra):
+                s = Settings.from_env({**FULL_ENV, **extra})
+                with self.assertRaises(ConfigurationError):
+                    s.validate()
+
+    def test_day_of_month_and_dir_resolution(self):
+        s = Settings.from_env({**FULL_ENV, "AC_UPDATE_DAY_OF_MONTH": "31"})
+        self.assertEqual(s.update_day_of_month, 31)
+        s2 = Settings.from_env({**FULL_ENV, "AC_LOCAL_INPUT_DIR": "inbox"})
+        self.assertEqual(s2.local_input_dir.name, "inbox")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
