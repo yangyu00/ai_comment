@@ -26,15 +26,23 @@ class QaOutputBase:
         for name in OUTPUT_FIELDS:
             setattr(self, name, getattr(qa_input, name))
         self.comment = ""  # 评语列由模型结果填充
+        self._has_content = False
 
     def parse(self, llm_result: str) -> None:
         text = (llm_result or "").replace(":", "：")
         payload = {}
+        self._has_content = False
         for label, title_key, content_key in _SECTIONS:
             match = re.search(rf"{label}：(.*?)(?=\n|$)", text, re.DOTALL)
             payload[title_key] = _TITLES[title_key]
             payload[content_key] = match.group(1).strip() if match else ""
+            if payload[content_key]:
+                self._has_content = True
         self.comment = json.dumps(payload, ensure_ascii=False)
+
+    def is_empty(self) -> bool:
+        """三段内容全空（供流水线统计降级率）。"""
+        return not self._has_content
 
     def __str__(self):
         return "\t".join(str(getattr(self, name, "")) for name in OUTPUT_FIELDS)

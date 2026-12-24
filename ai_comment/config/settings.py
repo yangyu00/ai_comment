@@ -81,6 +81,9 @@ class Settings:
     retention_days: int = 30
     retention_dry_run: bool = False
 
+    # 模型侧故障保护：空评语占比超过该比例即判批次失败（0~1）
+    max_empty_comment_ratio: float = 0.2
+
     sftp: SftpSettings = field(default_factory=SftpSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
 
@@ -150,6 +153,7 @@ class Settings:
             "MODEL_TEMPERATURE": self.model.temperature,
             "MODEL_TIMEOUT_SECONDS": self.model.timeout_seconds,
             "MODEL_MAX_RETRIES": self.model.max_retries,
+            "MAX_EMPTY_COMMENT_RATIO": self.max_empty_comment_ratio,
         }
 
     def trigger_time(self, now: datetime) -> datetime:
@@ -252,6 +256,13 @@ class Settings:
             raise ConfigurationError("AC_MODEL_MAX_RETRIES 不能为负")
         if not 1 <= self.sftp.port <= 65535:
             raise ConfigurationError("AC_SFTP_PORT 必须在 1~65535 之间")
+        if not self.input_prefix or not self.output_prefix_csv:
+            raise ConfigurationError("AC_INPUT_PREFIX / AC_OUTPUT_PREFIX_CSV 不能为空")
+        if not self.effective_suffix("input") or not self.effective_suffix("output"):
+            raise ConfigurationError(
+                "AC_FILE_MAIN_SUFFIX / AC_INPUT_SUFFIX / AC_OUTPUT_SUFFIX 解析后不能为空")
+        if not 0 <= self.max_empty_comment_ratio <= 1:
+            raise ConfigurationError("AC_MAX_EMPTY_COMMENT_RATIO 必须在 0~1 之间")
 
 
 # ---- 环境变量声明表：只声明键名与类型，默认值从 dataclass 派生 ----
@@ -280,6 +291,7 @@ _SETTINGS_FIELDS = (
     _EnvSpec("retry_times", "AC_RETRY_TIMES", "int"),
     _EnvSpec("retention_days", "AC_RETENTION_DAYS", "int"),
     _EnvSpec("retention_dry_run", "AC_RETENTION_DRY_RUN", "bool"),
+    _EnvSpec("max_empty_comment_ratio", "AC_MAX_EMPTY_COMMENT_RATIO", "float"),
 )
 
 _MODEL_FIELDS = (

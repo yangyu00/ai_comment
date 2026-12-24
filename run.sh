@@ -3,16 +3,19 @@
 # 默认后台（DETACH=1）拉起常驻每日调度，不占用当前终端；
 # 显式 DETACH=0 可回到前台；详细用法见 how_to_run.txt。
 #
+# 容器命名：常驻调度用固定名，一次性任务用独立名（可在常驻运行时补跑）。
 # 针对「启动秒退后日志随容器被删」的处理：
-#   * 固定容器名 --name ai_comment
+#   * 常驻容器固定 --name ai_comment
 #   * 后台模式不加 --rm：秒退时保留容器，docker logs 可随时查
 #   * 启动后自检一次；若已退出，自动打印日志、归档到 output/run.log、失败则保留现场
-#   * 新增 logs / stop 子命令；stop 会先归档日志再删除容器
-#   * 再次启动时，若发现上次退出的容器，先归档其日志再清理，不挡重启
+#   * 新增 logs / stop 子命令；stop 会先归档日志再删除常驻容器
+#   * 再次启动常驻调度时，若发现上次退出的容器，先归档其日志再清理，不挡重启
 set -euo pipefail
 
 IMAGE="${IMAGE:-ai_comment:runtime}"
 CONTAINER_NAME="${CONTAINER_NAME:-ai_comment}"
+# 常驻容器用固定名；一次性任务用独立名，可在常驻调度运行时并行补跑
+ACTIVE_CONTAINER_NAME="$CONTAINER_NAME"
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
@@ -50,8 +53,8 @@ archive_logs() {
         return 0
     }
     {
-        printf '\n===== %s  container=%s =====\n' "$(date '+%Y-%m-%d %H:%M:%S %z')" "$CONTAINER_NAME"
-        docker logs --timestamps "$CONTAINER_NAME" 2>&1 || true
+        printf '\n===== %s  container=%s =====\n' "$(date '+%Y-%m-%d %H:%M:%S %z')" "$ACTIVE_CONTAINER_NAME"
+        docker logs --timestamps "$ACTIVE_CONTAINER_NAME" 2>&1 || true
     } >> "$LOG_FILE" || echo "警告: 日志归档写入失败: $LOG_FILE" >&2
     trim_run_log
 }
@@ -74,17 +77,17 @@ trim_run_log() {
 
 # 处理同名残留容器：running 直接拒绝；exited 先归档日志再清理
 prepare_name() {
-    docker inspect "$CONTAINER_NAME" >/dev/null 2>&1 || return 0
+    docker inspect "$ACTIVE_CONTAINER_NAME" >/dev/null 2>&1 || return 0
     local state code
-    state="$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || echo unknown)"
+    state="$(docker inspect -f '{{.State.Status}}' "$ACTIVE_CONTAINER_NAME" 2>/dev/null || echo unknown)"
     if [[ "$state" == "running" ]]; then
-        echo "错误: 容器 $CONTAINER_NAME 正在运行；用 ./run.sh logs 看日志，或 ./run.sh stop 停止后重试" >&2
+        echo "错误: 容器 $ACTIVE_CONTAINER_NAME 正在运行；用 ./run.sh logs 看日志，或 ./run.sh stop 停止后重试" >&2
         exit 1
     fi
-    code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER_NAME" 2>/dev/null || echo '?')"
+    code="$(docker inspect -f '{{.State.ExitCode}}' "$ACTIVE_CONTAINER_NAME" 2>/dev/null || echo '?')"
     archive_logs
     echo "发现上次退出的容器（status=$state, exit=$code），日志已归档到 $LOG_FILE，清理后继续启动"
-    docker rm -f "$CONTAINER_NAME" >/dev/null || true
+    docker rm -f "$ACTIVE_CONTAINER_NAME" >/dev/null || true
 }
 
 usage() {
@@ -92,13 +95,16 @@ usage() {
 用法: ./run.sh [模式] [参数]              （详见 how_to_run.txt）
 
   schedule/all        默认：后台启动常驻调度（可透传 --profile 等参数）
-  once YYYY-MM-DD     立即跑一次分析（可用 --spec / --profile 参数透传）
-  cleanup             只执行一次保留期清理
-  test                运行项目离线回归测试
-  shell               进入容器 /bin/sh（调试用）
-  logs                跟踪容器日志（docker logs -f，不停止容器）
-  stop                归档日志后停止并删除容器（释放容器名）
+  once YYYY-MM-DD     立即跑一次分析（独立容器，常驻调度无需停服）
+  cleanup             只执行一次保留期清理（独立容器）
+  test                运行项目离线回归测试（独立容器）
+  shell               进入容器 /bin/sh（调试用，独立容器）
+  logs                跟踪常驻容器日志（docker logs -f，不停止容器）
+  stop                归档日志后停止并删除常驻容器（释放容器名）
   help                显示本帮助
+
+  一次性任务使用 <容器名>-task-<时间戳>-<pid> 的独立容器名，不与常驻容器抢名；
+  与常驻批次的互斥由应用内 fcntl 文件锁负责，锁被占用时补跑明确失败（退出码 3）。
 
 环境变量:
   IMAGE=...                     镜像名，默认 ai_comment:runtime
@@ -194,10 +200,18 @@ if [[ "$DETACH_EXPLICIT" == "0" ]]; then
     esac
 fi
 
-prepare_name
+# 一次性任务用独立名，常驻调度无需停服；常驻容器才需要做同名残留检查
+case "$MODE" in
+    once|cleanup|test|shell)
+        ACTIVE_CONTAINER_NAME="${CONTAINER_NAME}-task-$(date +%Y%m%d%H%M%S)-$$"
+        ;;
+    *)
+        prepare_name
+        ;;
+esac
 
 DOCKER_ARGS=(
-    --name "$CONTAINER_NAME"
+    --name "$ACTIVE_CONTAINER_NAME"
     --user "${HOST_UID}:${HOST_GID}"
     -v "${PROJECT_ROOT}:/app"
     -w /app
@@ -227,7 +241,7 @@ else
 fi
 
 echo "模式 : $MODE"
-echo "容器 : $CONTAINER_NAME"
+echo "容器 : $ACTIVE_CONTAINER_NAME"
 echo "镜像 : $IMAGE"
 echo "挂载 : $PROJECT_ROOT -> /app （整个项目）"
 echo "用户 : ${HOST_UID}:${HOST_GID} （非 root，与当前终端一致）"
@@ -247,30 +261,29 @@ if [[ "$DETACH" == "1" ]]; then
 
     if [[ "$STARTUP_CHECK_SECONDS" != "0" ]]; then
         sleep "$STARTUP_CHECK_SECONDS"
-        restarts="$(docker inspect -f '{{.RestartCount}}' "$CONTAINER_NAME" 2>/dev/null || echo 0)"
+        restarts="$(docker inspect -f '{{.RestartCount}}' "$ACTIVE_CONTAINER_NAME" 2>/dev/null || echo 0)"
         if [[ "$restarts" =~ ^[0-9]+$ ]] && (( restarts > 0 )); then
             echo "警告: 容器已自动重启 ${restarts} 次（可能处于崩溃循环），请查 ./run.sh logs" >&2
         fi
-        state="$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || echo missing)"
+        state="$(docker inspect -f '{{.State.Status}}' "$ACTIVE_CONTAINER_NAME" 2>/dev/null || echo missing)"
         if [[ "$state" != "running" && "$state" != "missing" ]]; then
-            code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER_NAME" 2>/dev/null || echo '?')"
+            code="$(docker inspect -f '{{.State.ExitCode}}' "$ACTIVE_CONTAINER_NAME" 2>/dev/null || echo '?')"
             archive_logs
             echo "----- 启动日志（已归档到 $LOG_FILE）-----"
-            docker logs "$CONTAINER_NAME" 2>&1 || true
+            docker logs "$ACTIVE_CONTAINER_NAME" 2>&1 || true
             echo "------------------------------------------"
             if [[ "$code" != "0" ]]; then
-                echo "启动失败（exit=$code），容器已保留为 $CONTAINER_NAME" >&2
-                echo "排查: docker logs $CONTAINER_NAME | ./run.sh logs | less $LOG_FILE" >&2
-                echo "清理: ./run.sh stop" >&2
+                echo "启动失败（exit=$code），容器已保留为 $ACTIVE_CONTAINER_NAME" >&2
+                echo "排查: docker logs $ACTIVE_CONTAINER_NAME | less $LOG_FILE" >&2
                 exit 1
             fi
             echo "容器已正常结束（exit=0），自动清理"
-            docker rm -f "$CONTAINER_NAME" >/dev/null || true
+            docker rm -f "$ACTIVE_CONTAINER_NAME" >/dev/null || true
             exit 0
         fi
     fi
 
-    echo "看日志: docker logs -f $CONTAINER_NAME   （或 ./run.sh logs）"
+    echo "看日志: docker logs -f $ACTIVE_CONTAINER_NAME   （常驻容器可用 ./run.sh logs）"
     echo "日志归档: $LOG_FILE （stop 时写入，容器删除后仍可查）"
     echo "停服务: ./run.sh stop   （归档日志后删除容器，释放容器名）"
     exit 0

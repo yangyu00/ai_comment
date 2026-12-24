@@ -158,11 +158,14 @@ class ZhixiaoContractTest(unittest.TestCase):
     def _output(self):
         return ZxQaOutput(ZxQaInput("c52xy01b", "高产能人员", "强外拓型"))
 
-    def test_input_fields_and_extra_columns_ignored(self):
-        inp = ZxQaInput("c52xy01b", "高产能人员", "强外拓型", "-", "extra")
+    def test_input_rejects_extra_columns(self):
+        """3 列契约固定：上游多给一列直接暴露，不再用 *extra 静默吞掉。"""
+        inp = ZxQaInput("c52xy01b", "高产能人员", "强外拓型")
         self.assertEqual((inp.employee_id, inp.cn_type, inp.wt_type),
                          ("c52xy01b", "高产能人员", "强外拓型"))
         self.assertFalse(hasattr(inp, "skill_tag"))
+        with self.assertRaises(TypeError):
+            ZxQaInput("c52xy01b", "高产能人员", "强外拓型", "-", "extra")
 
     def test_str_is_four_tab_columns(self):
         out = self._output()
@@ -195,10 +198,11 @@ class ZhixiaoContractTest(unittest.TestCase):
                 self.assertEqual(out.comment, "")
                 self.assertEqual(len(str(out).split("\t")), 4)
 
-    def test_null_markers_normalized(self):
+    def test_constructor_keeps_raw_values(self):
+        """空值记号由 generate.py 读取层统一归一化，契约层不做第二次转换。"""
         inp = ZxQaInput("c52xy01b", "NULL", "\\N")
-        self.assertEqual(inp.cn_type, "")
-        self.assertEqual(inp.wt_type, "")
+        self.assertEqual(inp.cn_type, "NULL")
+        self.assertEqual(inp.wt_type, "\\N")
 
 
 class ZhixiaoPipelineOfflineTest(unittest.TestCase):

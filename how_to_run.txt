@@ -3,8 +3,9 @@ ai_comment 容器运行说明
 
 0. 文档口径
 ------------
-  本文件主要讲「怎么把容器跑起来」，第 6 节另附裸机运行口径。架构、数据契约、配置项、降级与测试口径
-  以源码 / 配置为准；与 README.md 冲突时以源码 / 配置与 run.sh 实际行为为准。
+  本文件主要讲「怎么把容器跑起来」，第 6 节另附裸机运行口径。架构、数据契约、
+  配置项、降级与测试口径以 README.md 为准，参数清单以 run.sh help 与 .env.example
+  为准；源码 / 配置是它们的唯一事实源，三处同口径维护，不再预设「冲突时以谁为准」。
 
   仓库提供 Dockerfile（基于 python:3.12-slim），运行时镜像不含项目源码：
   run.sh 把整个项目目录挂载到容器 /app，源码、.env、inbox/、output/
@@ -39,6 +40,8 @@ ai_comment 容器运行说明
   也可以不建 .env，但容器只接受 `docker run -e` 注入的同名键；run.sh 不转发宿主机环境变量。
   .env 只在进程启动时读一次，改完必须重启容器（见第 4 节）。
   校验命令：python -m ai_comment --check （只查配置与路径，不连外部服务）
+  故障保护键：AC_MAX_EMPTY_COMMENT_RATIO（0~1，默认 0.2）。空评语占比超标时
+  批次判失败、不回传，避免模型服务故障被当成成功；设 1 可临时关闭，不建议生产使用。
 
 
 3. 用 run.sh 启动（推荐）
@@ -49,7 +52,7 @@ ai_comment 容器运行说明
   ./run.sh all                   # 同上（别名）
   ./run.sh schedule --profile suixiao   # 常驻随销月度调度（也可写进 .env）
   ./run.sh schedule --profile zhixiao   # 常驻直销日度调度
-  ./run.sh once 2025-12-21       # 立即跑一次（自动前台）
+  ./run.sh once 2025-12-21       # 立即跑一次（自动前台，独立容器，常驻无需停服）
   ./run.sh once 2025-12-21 --spec 2   # 只跑第 2 步（评语生成）
   ./run.sh once 2025-12-01 --profile suixiao --spec 2   # 只跑随销评语生成
   ./run.sh once 2025-12-21 --profile zhixiao --spec 2   # 只跑直销评语生成
@@ -70,10 +73,15 @@ ai_comment 容器运行说明
 
 4. 容器命名、日志与清理（与 run.sh 一致）
 ------------------------------------------
-  * run.sh 固定使用 --name ai_comment（可用 CONTAINER_NAME 覆盖）。
+  * 常驻容器固定使用 --name ai_comment（可用 CONTAINER_NAME 覆盖）；
+    once / cleanup / test / shell 用 <容器名>-task-<时间戳>-<pid> 的独立名，
+    不与常驻容器抢名，因此常驻调度运行时可直接补跑，无需先 ./run.sh stop。
+  * 常驻与补跑的并发互斥由应用内 fcntl 文件锁（output/.batch.lock）承担：
+    常驻调度遇锁被占用只跳过本次唤起；补跑遇锁被占用抛 BatchLockError，
+    以退出码 3 明确失败，不会静默跳过，也不会并发写同一份产物。
   * 后台模式（DETACH=1，默认）**不加 --rm**：启动失败时容器与日志都保留，
     可直接 docker logs / ./run.sh logs 排查；排查完用 ./run.sh stop 清理。
-    再次启动会自动归档上次退出容器的日志、删除旧容器后重建，不挡重启。
+    再次启动常驻调度会自动归档上次退出容器的日志、删除旧容器后重建，不挡重启。
   * 前台模式（DETACH=0）才加 --rm -i（有 TTY 时再加 -t），退出即自动清理。
   * 日志归档路径默认 <项目根>/output/run.log，可用 AC_RUN_LOG 覆盖；
     ./run.sh stop 会先把 docker logs --timestamps 追加进去再删容器。
@@ -82,7 +90,10 @@ ai_comment 容器运行说明
     进程意外退出由 Docker 拉起；启动自检会读 RestartCount，>0 时告警崩溃循环。
     同时带 --log-opt max-size=10m --log-opt max-file=3 限制容器 json-file 日志。
   * once / cleanup / test / shell 未显式设置 DETACH 时自动保持前台，
-    也不加重启策略，跑完即止。
+    也不加重启策略，跑完即止；前台一次性任务用 --rm，日志归档仍由
+    run.sh 的 stop / 常驻重启流程维护。
+  * 镜像默认 CMD 只打印「请用 ./run.sh 挂载项目并指定命令」提示，
+    不包含源码，不带 run.sh 直接 docker run 会明确失败而不是静默空跑。
 
 
 5. 自行构建 / 导出镜像
@@ -128,5 +139,10 @@ ai_comment 容器运行说明
   Q: 启动秒退？        ./run.sh logs，或 less output/run.log；修完 ./run.sh stop
                         后重新 ./run.sh（旧容器日志会自动归档）。
   Q: 缺配置？          退出码 2 并打印缺少的键名；--check 可提前自检。
+  Q: 补跑报「另一实例持有批次锁」？ 常驻批次正在跑，退出码 3 属预期；
+                        等常驻批次结束再补，不要停服，也不要手动删 .batch.lock。
+  Q: 报「空评语比例超标」？ 模型服务或解析口径异常，产物未替换、未回传；
+                        查 output/run.log 的模型 ERROR 行，修好后重新补跑。
+  Q: SFTP 连不上？     认证/信道类故障立即以退出码 2 失败，不会空转轮询数小时。
   Q: output/ 权限错误？ 确认宿主机项目目录属主是 $(id -u):$(id -g)。
   Q: 怎么确认非 root？ ./run.sh shell 后执行 id，应输出与宿主机一致的 uid/gid。

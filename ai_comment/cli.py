@@ -2,7 +2,8 @@
 
 启动顺序固定为 configure_logging → apply_env_file → Settings.from_env → validate；
 配置实例由 run() 显式下传，无进程内全局单例。
-退出码：0 成功；2 配置错误（含非法日期）；3 运行/启动失败（带完整异常日志）。
+常驻调度与 ``--once`` 补跑走同一套互斥（进程内 asyncio.Lock + 跨进程 fcntl）。
+退出码：0 成功；2 配置/连接错误（含非法日期）；3 运行/启动失败（带完整异常日志）。
 """
 
 from __future__ import annotations
@@ -12,9 +13,11 @@ import asyncio
 import logging
 import os
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
+from .clients.sftp_client import SftpConnectionError
 from .config.env import apply_env_file
 from .config.settings import ConfigurationError, Settings
 from .runtime import lock as file_lock
@@ -26,7 +29,6 @@ logger = logging.getLogger(__name__)
 
 TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 
-SCHEDULE_CYCLE_SECONDS = 24 * 3600
 FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
 
 # 进程内批次互斥，防同进程批次重叠（跨进程互斥另见 runtime.lock）
@@ -71,12 +73,16 @@ def parse_trigger_date(raw: str) -> datetime:
     raise ConfigurationError(f"非法日期 {raw!r}，应为 YYYY-MM-DD / YYYYMMDD / YYYYMMDD000000")
 
 
-def _task_pipeline(settings: Settings, trigger_time: datetime):
+def _task_pipeline(settings: Settings, trigger_time: datetime,
+                   cancel_event: threading.Event | None = None):
     from ai_comment.pipeline.fetch import sftp_get
     from ai_comment.pipeline.generate import ai_comment
     from ai_comment.pipeline.upload import sftp_put
 
     cfg = settings.transport_config(trigger_time)
+    if cancel_event is not None:
+        # 批次被 wait_for 取消后，to_thread 里尚未启动的同步 IO 不再开工
+        cfg["CANCEL_EVENT"] = cancel_event
     return [
         (sftp_get, (cfg,), {}),
         (ai_comment, (cfg,), {}),
@@ -85,13 +91,23 @@ def _task_pipeline(settings: Settings, trigger_time: datetime):
 
 
 async def run_pipeline(settings: Settings, trigger_time: datetime, spec: int = 0) -> None:
-    """单次执行：按 spec 裁剪流水线，交给顺序调度器同步执行（失败上抛）。"""
-    scheduler = SequentialTaskScheduler()
-    tasks = _task_pipeline(settings, trigger_time)
-    if spec:
-        tasks = [tasks[spec - 1]]
-    scheduler.create_batch(tasks=tasks, trigger_time=trigger_time)
-    await scheduler.run()
+    """单次执行：与常驻调度共用互斥，按 spec 裁剪流水线，失败上抛。"""
+    async with _SCHEDULE_LOCK:
+        fd = await asyncio.to_thread(file_lock.acquire, settings.lock_path())
+        if fd is None:
+            raise file_lock.BatchLockError(
+                "另一实例持有批次锁，补跑拒绝执行（避免并发写同一份产物）")
+        if fd is file_lock.UNSUPPORTED:
+            logger.warning("当前平台无跨进程锁，补跑仅在进程内互斥")
+        try:
+            scheduler = SequentialTaskScheduler()
+            tasks = _task_pipeline(settings, trigger_time)
+            if spec:
+                tasks = [tasks[spec - 1]]
+            scheduler.create_batch(tasks=tasks, trigger_time=trigger_time)
+            await scheduler.run()
+        finally:
+            await asyncio.to_thread(file_lock.release, fd)
 
 
 async def run_scheduled(settings: Settings) -> None:
@@ -106,11 +122,14 @@ async def run_scheduled(settings: Settings) -> None:
             if fd is None:
                 logger.error("另一实例持有批次锁，跳过本次调度（避免重复回传）")
                 return
+            if fd is file_lock.UNSUPPORTED:
+                logger.warning("无跨进程锁，本次调度仅由进程内 asyncio.Lock 保护")
+            cancel_event = threading.Event()
             try:
                 trigger_time = settings.trigger_time(datetime.now())
                 scheduler = SequentialTaskScheduler()
                 scheduler.create_batch(
-                    tasks=_task_pipeline(settings, trigger_time),
+                    tasks=_task_pipeline(settings, trigger_time, cancel_event),
                     trigger_time=trigger_time,
                 )
                 # 上限 = 等待触发 + 轮询总时长 + 余量，且给下一次唤起留出空档
@@ -121,6 +140,7 @@ async def run_scheduled(settings: Settings) -> None:
                                   settings.schedule_cycle_seconds() - FINISH_MARGIN_SECONDS)
                 await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
             finally:
+                cancel_event.set()  # 阻止残留线程再启动 SFTP IO
                 try:
                     await asyncio.to_thread(cleanup, settings)  # 常驻也每日清理
                 except Exception as exc:
@@ -191,8 +211,8 @@ def main(argv: list | None = None) -> int:
 
     try:
         asyncio.run(run(settings, args))
-    except ConfigurationError as exc:
-        print(f"配置错误: {exc}", file=sys.stderr)
+    except (ConfigurationError, SftpConnectionError) as exc:
+        print(f"配置/连接错误: {exc}", file=sys.stderr)
         return 2
     except Exception as exc:
         logger.exception("运行失败")

@@ -1,4 +1,9 @@
-"""原子写与原子下载：输入输出两侧对称，避免留下能被误判为完整的残缺文件。"""
+"""原子写与原子下载：输入输出两侧对称，避免留下能被误判为完整的残缺文件。
+
+临时文件名带 PID：常驻容器与补跑实例、或超时取消后仍在运行的线程，不会
+再争用同一个 ``.part`` 并互相 ``os.replace``。文件名仍以 ``.part`` 结尾，
+保留期清理的活跃残留保护规则继续生效。
+"""
 
 from __future__ import annotations
 
@@ -6,27 +11,32 @@ import contextlib
 import os
 
 
+def part_path(path) -> str:
+    """当前进程专属的半成品路径。"""
+    return f"{path}.{os.getpid()}.part"
+
+
 @contextlib.contextmanager
 def atomic_text_write(path):
     """产出 .part 文件句柄，正常退出后 os.replace；异常时清理半成品。"""
-    part_path = f"{path}.part"
+    tmp = part_path(path)
     try:
-        with open(part_path, "w", encoding="utf-8", newline="") as file:
+        with open(tmp, "w", encoding="utf-8", newline="") as file:
             yield file
-        os.replace(part_path, path)
+        os.replace(tmp, path)
     except BaseException:
-        if os.path.exists(part_path):
-            os.remove(part_path)
+        if os.path.exists(tmp):
+            os.remove(tmp)
         raise
 
 
 def atomic_download(fetch_to_part, target) -> None:
     """fetch_to_part(part_path) 写临时文件，成功后原子替换到 target。"""
-    part_path = f"{target}.part"
+    tmp = part_path(target)
     try:
-        fetch_to_part(part_path)
-        os.replace(part_path, target)
+        fetch_to_part(tmp)
+        os.replace(tmp, target)
     except BaseException:
-        if os.path.exists(part_path):
-            os.remove(part_path)
+        if os.path.exists(tmp):
+            os.remove(tmp)
         raise

@@ -17,7 +17,6 @@ from .text import USER_PROMPT_TEMPLATE, render_sys_prompt
 # ai01（营业员）与 ai02（单厅/多厅店总）的身份标识
 AI01_TYPE_IDS = ("1",)
 AI02_TYPE_IDS = ("2", "3")
-type_ids = AI01_TYPE_IDS
 
 AI01_RULES = RatingRules(
     sales_breaks=((0.3, "卓越"), (0.5, "良好"), (0.9, "一般且有待提升"), (1.0, "有待提升")),

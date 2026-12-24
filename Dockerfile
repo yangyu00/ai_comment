@@ -37,5 +37,5 @@ ENV PYTHONUNBUFFERED=1 \
 # 非 root：与宿主机当前用户同 uid/gid，挂载卷写 output/ 不会有权限问题
 USER ${HOST_UID}:${HOST_GID}
 
-# 默认常驻每日调度；具体模式由 run.sh 覆盖 CMD
-CMD ["python3", "-m", "ai_comment"]
+# 镜像不含源码：必须由 run.sh 挂载整个项目并覆盖 CMD；直接 docker run 会给出可读提示
+CMD ["python3", "-c", "raise SystemExit('ai_comment:runtime 只装依赖、不含源码；请用 ./run.sh 挂载项目并指定命令')"]

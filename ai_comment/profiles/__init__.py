@@ -18,7 +18,8 @@ runtime 各层不含任何业务线专属契约或提示词，``Settings`` 把�
 ``transport_config()``，任务侧依旧不读环境变量、不读全局单例。
 
 新增业务线：在 ``ai_comment/profiles/<name>/`` 下给出契约与提示词，实现
-``build_profile()``，并在 ``PROFILE_NAMES`` 中登记，无需改动流水线。
+``build_profile()``，然后在 ``_PROFILE_BUILDERS`` 登记一行即可；``PROFILE_NAMES``
+由注册表派生，流水线与配置层都无需改动。
 """
 
 from __future__ import annotations
@@ -33,7 +34,6 @@ from ai_comment.prompts.registry import PromptRegistry
 __all__ = ["Profile", "PROFILE_NAMES", "DEFAULT_PROFILE", "get_profile", "day_based_inner_time_str"]
 
 DEFAULT_PROFILE = "frontline"
-PROFILE_NAMES = ("frontline", "suixiao", "zhixiao")
 
 
 def day_based_inner_time_str(trigger_time: datetime) -> str:
@@ -57,20 +57,39 @@ class Profile:
     setting_defaults: Mapping = field(default_factory=dict)
 
 
+def _build_frontline() -> Profile:
+    from .frontline import build_profile
+    return build_profile()
+
+
+def _build_suixiao() -> Profile:
+    from .suixiao import build_profile
+    return build_profile()
+
+
+def _build_zhixiao() -> Profile:
+    from .zhixiao import build_profile
+    return build_profile()
+
+
+# 业务线唯一登记处：名字 → 惰性构造器（模块级 import 子包会造成循环导入）
+_PROFILE_BUILDERS: dict[str, Callable[[], Profile]] = {
+    "frontline": _build_frontline,
+    "suixiao": _build_suixiao,
+    "zhixiao": _build_zhixiao,
+}
+PROFILE_NAMES = tuple(_PROFILE_BUILDERS)
+
+
 @lru_cache(maxsize=None)
 def get_profile(name: str) -> Profile:
     """按名字构造（并缓存）业务线；未知名字抛 ValueError，由 config 层转成配置错误。"""
-    if name == "frontline":
-        from .frontline import build_profile
-    elif name == "suixiao":
-        from .suixiao import build_profile
-    elif name == "zhixiao":
-        from .zhixiao import build_profile
-    else:
+    builder = _PROFILE_BUILDERS.get(name)
+    if builder is None:
         raise ValueError(
             f"未知业务线 AC_PROFILE={name!r}，可选：{', '.join(PROFILE_NAMES)}"
         )
-    profile = build_profile()
+    profile = builder()
     if profile.name != name:
         raise ValueError(f"业务线名不一致: 请求 {name!r}，构造出 {profile.name!r}")
     return profile

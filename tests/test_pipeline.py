@@ -54,7 +54,7 @@ class PipelineOfflineTest(unittest.TestCase):
 
             result_path = settings.local_output_dir / "WA028520251221000000.csv"
             self.assertTrue(result_path.exists())
-            self.assertFalse(Path(str(result_path) + ".part").exists())
+            self.assertFalse(list(settings.local_output_dir.glob("*.part")))
             with result_path.open("r", encoding="utf-8", newline="") as file:
                 rows = [r for r in csv.reader(file, delimiter="\t") if r]
             self.assertEqual(len(rows), 1)
@@ -70,9 +70,7 @@ class PipelineOfflineTest(unittest.TestCase):
             settings = self._settings(Path(tmp))
             with self.assertRaises(BatchFailedError):
                 asyncio.run(run_pipeline(settings, datetime(2025, 12, 21), spec=2))
-            self.assertFalse(
-                (settings.local_output_dir / "WA028520251221000000.csv.part").exists()
-            )
+            self.assertFalse(list(settings.local_output_dir.glob("*.part")))
 
     def test_null_markers_never_become_nan(self):
         """读取层按契约归一化空值，透传字段不再出现 pandas 的 'nan'。"""

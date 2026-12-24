@@ -1,6 +1,8 @@
 """阶段 0：等待触发时间后拉取远端输入文件（原子下载）。
 
 同步 paramiko 调用统一放到线程池；连接与信道均有超时，不会无限挂起。
+异常分型：``SftpConnectionError`` 属配置/环境类故障，立即上抛不轮询；
+``RemoteNotReadyError``（IOError）才是「上游文件未就绪」，按预算重试。
 """
 
 from __future__ import annotations
@@ -24,7 +26,15 @@ def _input_ready(local_path: str) -> bool:
     return os.path.exists(local_path) and os.path.getsize(local_path) > 0
 
 
+def _cancelled(config) -> bool:
+    """批次已被超时/取消，避免残留线程再启动一次外部 IO。"""
+    event = config.get("CANCEL_EVENT")
+    return event is not None and event.is_set()
+
+
 def _fetch_once(config, remote_path: str, local_path: str) -> None:
+    if _cancelled(config):
+        return
     ssh = sftp_client.connect(config)
     try:
         atomic_download(lambda part: sftp_client.fetch(ssh, remote_path, part), local_path)
@@ -52,6 +62,9 @@ async def sftp_get(config):
             logger.info("待处理文件未存在本地，尝试从远端拉取，远端路径: %s", remote_path)
             try:
                 await asyncio.to_thread(_fetch_once, config, remote_path, local_path)
+            except sftp_client.SftpConnectionError:
+                logger.error("SFTP 连接/认证类故障，轮询无法自愈，立即上抛")
+                raise
             except IOError as exc:
                 logger.warning("远端文件尚未就绪（第 %d/%d 次）: %s", attempt, retry_times, exc)
             except Exception as exc:

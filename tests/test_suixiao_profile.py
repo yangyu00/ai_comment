@@ -21,7 +21,8 @@ from ai_comment import cli
 from ai_comment.cli import parse_args, run_pipeline
 from ai_comment.config.settings import ConfigurationError, Settings
 from ai_comment.profiles import PROFILE_NAMES, get_profile
-from ai_comment.profiles.suixiao.contract import SxQaInput, SxQaOutput, extract_comment_payload
+from ai_comment.contract.comment_payload import extract_comment_payload
+from ai_comment.profiles.suixiao.contract import SxQaInput, SxQaOutput
 from ai_comment.prompts.base import PromptPackage
 from ai_comment.prompts.registry import PromptRegistry
 from ai_comment.runtime.retention import cleanup
@@ -200,10 +201,12 @@ class SuixiaoContractTest(unittest.TestCase):
         self.assertEqual(extract_comment_payload("garbage"), {})
         self.assertIsInstance(extract_comment_payload(FAKE_LLM_RESULT), dict)
 
-    def test_null_markers_normalized(self):
+    def test_constructor_keeps_raw_values(self):
+        """空值记号由 generate.py 读取层统一归一化，契约层不做第二次转换。"""
         inp = SxQaInput("qgi4m002", "NULL", "\\N", "null")
-        self.assertEqual(inp.star, "")
-        self.assertEqual(inp.prod_capacity, "")
+        self.assertEqual(inp.grade, "NULL")
+        self.assertEqual(inp.star, "\\N")
+        self.assertEqual(inp.prod_capacity, "null")
 
 
 class SuixiaoPipelineOfflineTest(unittest.TestCase):
