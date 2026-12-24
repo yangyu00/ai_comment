@@ -44,7 +44,7 @@ async def _fake_batch(model_api, sys_contents, user_contents):
 
 class ProfileSelectionTest(unittest.TestCase):
     def test_registered_profiles(self):
-        self.assertEqual(PROFILE_NAMES, ("daily", "suixiao"))
+        self.assertEqual(PROFILE_NAMES, ("daily", "suixiao", "zhixiao"))
         self.assertIs(get_profile("suixiao"), get_profile("suixiao"))
         self.assertEqual(get_profile("daily").name, "daily")
         with self.assertRaises(ValueError):

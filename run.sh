@@ -121,8 +121,10 @@ usage() {
   ./run.sh                              # 默认 schedule，后台常驻每日调度
   DETACH=0 ./run.sh schedule            # 前台复现启动错误，日志直接打终端
   ./run.sh schedule --profile suixiao   # 常驻随销月度调度（也可写进 .env）
+  ./run.sh schedule --profile zhixiao   # 常驻直销日度调度
   ./run.sh once 2025-12-21              # 立即跑一次（自动前台）
   ./run.sh once 2025-12-01 --profile suixiao --spec 2   # 只跑随销评语生成
+  ./run.sh once 2025-12-21 --profile zhixiao --spec 2   # 只跑直销评语生成
   ./run.sh logs                         # 看启动失败原因
   ./run.sh stop                         # 归档日志并清理，然后改 .env 重新 ./run.sh
 EOF

@@ -25,12 +25,13 @@ ai_comment 容器运行说明
 2. 准备配置
 ------------
   cp .env.example .env && vi .env          # daily 口径（默认）
-  跑随销月度业务线请改用：cp .env.suixiao.example .env && vi .env
-  该模板只含 AC_PROFILE=suixiao 与 6 项凭据，命名 / 调度 / 轮询 / 目录等
-  差异由 ai_comment/profiles/suixiao 的预设提供；.env.example 里显式写出的
-  daily 值优先级更高，会遮蔽 suixiao 预设，两份模板不要混用。
+  跑随销月度业务线：cp .env.suixiao.example .env && vi .env
+  跑直销日度业务线：cp .env.zhixiao.example .env && vi .env
+  这两份最小模板只含 AC_PROFILE 与 6 项凭据，命名 / 调度 / 轮询 / 目录等
+  差异由 ai_comment/profiles/<业务线> 的预设提供；.env.example 里显式写出的
+  daily 值优先级更高，会遮蔽其它业务线预设，模板不要混用。
 
-  跑分析 / 每日调度需要 6 项凭据（两种业务线相同）：
+  跑分析 / 调度需要 6 项凭据（三条业务线相同）：
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD（端口默认 22）
     AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
 
@@ -47,9 +48,11 @@ ai_comment 容器运行说明
   ./run.sh                       # 默认 schedule，后台常驻每日调度
   ./run.sh all                   # 同上（别名）
   ./run.sh schedule --profile suixiao   # 常驻随销月度调度（也可写进 .env）
+  ./run.sh schedule --profile zhixiao   # 常驻直销日度调度
   ./run.sh once 2025-12-21       # 立即跑一次（自动前台）
   ./run.sh once 2025-12-21 --spec 2   # 只跑第 2 步（评语生成）
   ./run.sh once 2025-12-01 --profile suixiao --spec 2   # 只跑随销评语生成
+  ./run.sh once 2025-12-21 --profile zhixiao --spec 2   # 只跑直销评语生成
   ./run.sh cleanup               # 只做保留期清理（自动前台）
   ./run.sh test                  # 跑离线回归测试（自动前台）
   ./run.sh shell                 # 进容器 /bin/sh（自动前台）
@@ -114,6 +117,9 @@ ai_comment 容器运行说明
   python -m ai_comment --check --profile suixiao    # 随销业务线自检
   python -m ai_comment --profile suixiao            # 常驻，每月 2 日 00:00 唤起
   python -m ai_comment --once 2025-12-01 --profile suixiao --spec 2
+  python -m ai_comment --check --profile zhixiao    # 直销业务线自检
+  python -m ai_comment --profile zhixiao            # 常驻，每天 17:00 唤起
+  python -m ai_comment --once 2025-12-21 --profile zhixiao --spec 2
   python -m unittest discover -s tests -v
 
 

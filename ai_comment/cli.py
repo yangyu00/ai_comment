@@ -46,7 +46,7 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     parser.add_argument("--cleanup-only", action="store_true", help="只做一次保留期清理")
     parser.add_argument("--check", action="store_true", help="只校验配置与路径，不连任何外部服务")
     parser.add_argument("--profile", default=None,
-                        help="业务线：daily（默认）| suixiao；等价于设置 AC_PROFILE，优先级最高")
+                        help="业务线：daily（默认）| suixiao | zhixiao；等价于设置 AC_PROFILE，优先级最高")
     parser.add_argument("--log-level", default="INFO", help="日志级别，默认 INFO")
     parser.add_argument("--env-file", default=None, metavar="PATH", help="指定 .env 路径")
     parser.add_argument("--no-env-file", action="store_true", help="完全忽略 .env，只使用进程环境变量")

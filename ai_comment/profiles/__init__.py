@@ -1,7 +1,8 @@
 """业务线（Profile）：把不同批次作业的差异收敛到一处，供 config 层投影。
 
-ai_comment 原本只跑「每日 20 列三段式评语」；ai_comment_suixiao 跑的是
-「每月 4 列随销总结评语」。两者的差异集中在四处：
+ai_comment 原本只跑「每日 20 列三段式评语」；后续融入的 ai_comment_suixiao 跑
+「每月 4 列随销总结评语」、ai_comment_zhixiao 跑「每日 4 列直销总结评语」。
+三条业务线的差异集中在四处：
 
 * 提示词包与「行 → 提示词包键」的映射；
 * 文件名内 14 位时间戳的生成规则（按日 / 按月固定 01 日）；
@@ -61,9 +62,13 @@ def get_profile(name: str) -> Profile:
         from .suixiao import build_profile
 
         return build_profile()
+    if name == "zhixiao":
+        from .zhixiao import build_profile
+
+        return build_profile()
     raise ValueError(
         f"未知业务线 AC_PROFILE={name!r}，可选：{', '.join(PROFILE_NAMES)}"
     )
 
 
-PROFILE_NAMES = (DEFAULT_PROFILE, "suixiao")
+PROFILE_NAMES = (DEFAULT_PROFILE, "suixiao", "zhixiao")
