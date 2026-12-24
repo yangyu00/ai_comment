@@ -135,7 +135,7 @@ ai_comment 容器运行说明（部署侧交付版）
        ./run.sh                     # 自动挂整个项目目录并覆盖 CMD
   B. 自包含归档（docker save / Image Spec v1.2）：适合**基础镜像全部拉不到**、离线
      内网、禁止联网装依赖的部署机；load 后无需拉基础镜像即可 run。
-       docker load -i ai_comment_自包含镜像.tar
+       docker load -i ai_comment.tar
        docker image inspect ai_comment:runtime-selfcontained
        ./run.sh check               # 离线自检，不连外部服务
        ./run.sh                     # 注入凭据后常驻
