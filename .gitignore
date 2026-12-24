@@ -1,9 +1,6 @@
 .idea/
 .vscode/
 *.iml
-
-# 本地实例配置：.env 由 cp .env.example .env 生成，不进版本控制；
-# .dockerignore 同样排除 .env / .env.*（仅例外保留 .env.example）
 __pycache__/
 *.py[cod]
 *.egg-info/
