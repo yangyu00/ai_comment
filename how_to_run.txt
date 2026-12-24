@@ -4,8 +4,9 @@ ai_comment 容器运行说明
 0. 文档口径
 ------------
   本文件主要讲「怎么把容器跑起来」，第 6 节另附裸机运行口径。架构、数据契约、
-  配置项、降级与测试口径以 README.md 为准，参数清单以 run.sh help 与 .env.example
-  为准；源码 / 配置是它们的唯一事实源，三处同口径维护，不再预设「冲突时以谁为准」。
+  配置项、降级与测试口径以 README.md 为准，参数清单以 run.sh help 与
+  .env.example / .env.full.example 为准；源码 / 配置是它们的唯一事实源，
+  同口径维护，不再预设「冲突时以谁为准」。
 
   仓库提供 Dockerfile（基于 python:3.12-slim），运行时镜像不含项目源码：
   run.sh 把整个项目目录挂载到容器 /app，源码、.env、inbox/、output/
@@ -25,12 +26,13 @@ ai_comment 容器运行说明
 
 2. 准备配置
 ------------
-  cp .env.example .env && vi .env          # frontline 口径（默认）
-  跑随销月度业务线：cp .env.suixiao.example .env && vi .env
-  跑直销日度业务线：cp .env.zhixiao.example .env && vi .env
-  这两份最小模板只含 AC_PROFILE、6 项凭据与 AC_SFTP_PORT，命名 / 调度 / 轮询 / 目录等
-  差异由 ai_comment/profiles/<业务线> 的预设提供；.env.example 里显式写出的
-  frontline 值优先级更高，会遮蔽其它业务线预设，模板不要混用。
+  cp .env.example .env && vi .env          # 三条业务线共用的唯一部署模板
+  模板只含 AC_PROFILE 开关、6 项凭据与 AC_SFTP_PORT；切换业务线只改开关：
+    AC_PROFILE=frontline（默认）| suixiao | zhixiao
+  命名 / 调度 / 轮询 / 目录 / 契约等差异全部由 ai_comment/profiles/<业务线> 的
+  SETTING_DEFAULTS 预设单源提供，不需要换模板，也不存在模板互相遮蔽预设的问题。
+  需要临时覆盖某项预设时，在 .env 里加同名 AC_* 键；全部可覆盖键与取值范围
+  见 .env.full.example（参考清单，业务专属值均注释化，不要整体 cp 为 .env）。
 
   跑分析 / 调度需要 6 项凭据（三条业务线相同）：
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD（端口默认 22）
