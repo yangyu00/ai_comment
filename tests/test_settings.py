@@ -6,7 +6,9 @@ import unittest
 from datetime import datetime
 
 from ai_comment.config import settings as sm
-from ai_comment.config.settings import DEFAULT_TYPE_IDS, ConfigurationError, Settings
+from ai_comment.config.settings import ConfigurationError, Settings
+from ai_comment.profiles import day_based_inner_time_str, get_profile
+from ai_comment.profiles.frontline import DEFAULT_TYPE_IDS
 
 FULL_ENV = {
     "AC_SFTP_HOST": "sftp.example",
@@ -29,15 +31,22 @@ class SettingsTest(unittest.TestCase):
         dt = datetime(2025, 12, 21)
         self.assertEqual(s.input_filename(dt), "F0921920251221000000.csv")
         self.assertEqual(s.output_filename(dt), "WA028520251221000000.csv")
-        self.assertEqual(s.file_inner_time_str(dt), "20251221000000")
+        self.assertEqual(day_based_inner_time_str(dt), "20251221000000")
+        self.assertEqual(s.inner_time_str(dt), "20251221000000")
         self.assertTrue(s.remote_input_path(dt).endswith("/F0921920251221000000.csv"))
         self.assertTrue(s.remote_output_path(dt).endswith("/WA028520251221000000.csv"))
         self.assertEqual(s.lock_path().name, ".batch.lock")
 
-    def test_direct_construction_matches_from_env(self):
-        """dataclass 默认值与生产构造路径同源，杜绝双份默认值漂移。"""
-        self.assertEqual(Settings(), Settings.default())
-        self.assertEqual(Settings(), Settings.from_env({}))
+    def test_profile_preset_is_the_single_business_default_source(self):
+        """平台字段只是中性兜底；业务默认值全部来自当前业务线的 SETTING_DEFAULTS。"""
+        defaults = get_profile("frontline").setting_defaults
+        self.assertEqual(Settings.default(), Settings.from_env({}))
+        for name, value in defaults.items():
+            with self.subTest(field=name):
+                self.assertEqual(getattr(Settings.default(), name), value)
+        # 平台中性兜底不含业务线专属值
+        self.assertEqual(Settings().input_prefix, "")
+        self.assertEqual(Settings().type_ids, frozenset())
 
     def test_declaration_table_has_no_duplicate_defaults(self):
         """声明表只描述键名与类型；默认值全部由 dataclass 派生。"""

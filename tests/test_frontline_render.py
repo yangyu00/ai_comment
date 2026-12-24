@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import unittest
 
-from ai_comment.contract.columns import OUTPUT_FIELDS, normalize_null, parse_comment
-from ai_comment.contract.render import QaOutputBase
-from ai_comment.prompts.ai01.prompt import QaInput
+from ai_comment.profiles.frontline.columns import OUTPUT_FIELDS, parse_comment
+from ai_comment.contract.normalize import normalize_null
+from ai_comment.profiles.frontline.render import QaOutputBase
+from ai_comment.profiles.frontline.prompts import QaInput
 
 ROW = [
     "2015-12-20", "17", "聊城", "9", "聊城东阿", "SQ.LQ.09.01.01",

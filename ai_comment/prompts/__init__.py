@@ -1,10 +1,10 @@
-"""提示词包：导入即完成静态注册。
+"""平台层提示词抽象：只提供包描述与注册中心，不含任何业务线提示词。
 
-新增一类人员：复制 ai01/ 并给出新的 type_ids 与 RatingRules，
-再在下方加一行 import 即可；不需要扫描目录或动态加载模块。
+业务线的提示词文案、契约与注册实例分别位于 ``ai_comment/profiles/<name>/``；
+这里刻意不放全局 ``prompt_registry``，避免某条业务线看起来高一级。
 """
 
-from .registry import PromptRegistry, prompt_registry
-from . import ai01, ai02
+from .base import PromptPackage
+from .registry import PromptRegistry
 
-__all__ = ["PromptRegistry", "prompt_registry", "ai01", "ai02"]
+__all__ = ["PromptPackage", "PromptRegistry"]

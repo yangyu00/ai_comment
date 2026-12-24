@@ -4,7 +4,7 @@
 - 匹配正则由 Settings 的命名契约动态生成；
 - .part / .tmp 中断残留一并清理，但默认只清理超过 1 小时的（避免误删另一实例
   正在写的半成品）；tmp_max_age_seconds=0 表示不做年龄保护；
-- 常驻模式由 cli.run_daily 每日唤起一次，启动前与 --cleanup-only 也各执行一次。
+- 常驻模式由 cli.run_scheduled 每日唤起一次，启动前与 --cleanup-only 也各执行一次。
 """
 
 from __future__ import annotations

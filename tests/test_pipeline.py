@@ -16,7 +16,7 @@ from ai_comment.config.settings import Settings
 from ai_comment.runtime.scheduler import BatchFailedError
 
 ROOT = Path(__file__).resolve().parent.parent
-INPUT_SAMPLE = ROOT / "io_samples" / "F0921920251221000000.csv"
+INPUT_SAMPLE = ROOT / "io_samples" / "frontline" / "F0921920251221000000.csv"
 
 FAKE_LLM_RESULT = (
     "能力定位：销售主力，但增长模式依赖固有客流。\n"
@@ -36,7 +36,10 @@ class PipelineOfflineTest(unittest.TestCase):
         output = root / "output"
         inbox.mkdir()
         output.mkdir()
-        return Settings(local_input_dir=inbox, local_output_dir=output)
+        return Settings.from_env({
+            "AC_LOCAL_INPUT_DIR": str(inbox),
+            "AC_LOCAL_OUTPUT_DIR": str(output),
+        })
 
     def _run_spec2(self, settings, trigger=datetime(2025, 12, 21)):
         import ai_comment.pipeline.generate as analyzer

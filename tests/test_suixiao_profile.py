@@ -44,9 +44,9 @@ async def _fake_batch(model_api, sys_contents, user_contents):
 
 class ProfileSelectionTest(unittest.TestCase):
     def test_registered_profiles(self):
-        self.assertEqual(PROFILE_NAMES, ("daily", "suixiao", "zhixiao"))
+        self.assertEqual(PROFILE_NAMES, ("frontline", "suixiao", "zhixiao"))
         self.assertIs(get_profile("suixiao"), get_profile("suixiao"))
-        self.assertEqual(get_profile("daily").name, "daily")
+        self.assertEqual(get_profile("frontline").name, "frontline")
         with self.assertRaises(ValueError):
             get_profile("not-exist")
 
@@ -71,9 +71,9 @@ class ProfileSelectionTest(unittest.TestCase):
         self.assertEqual((s.interval_seconds, s.retry_times), (3600, 500))
         self.assertEqual(s.schedule_cycle_seconds(), 28 * 86400)
 
-    def test_daily_profile_keeps_original_defaults(self):
+    def test_frontline_profile_keeps_original_defaults(self):
         s = Settings.default()
-        self.assertEqual(s.profile, "daily")
+        self.assertEqual(s.profile, "frontline")
         self.assertEqual((s.update_hour, s.update_minute), (17, 55))
         self.assertIsNone(s.update_day_of_month)
         self.assertEqual(s.input_prefix, "F09219")
@@ -136,7 +136,7 @@ class SuixiaoPromptTest(unittest.TestCase):
         self.assertEqual([k for k, _ in get_profile("suixiao").prompt_registry.list_packages()],
                          ["sx01"])
         self.assertIsNone(get_profile("suixiao").prompt_registry.get("1"))
-        self.assertIsNone(get_profile("daily").prompt_registry.get("sx01"))
+        self.assertIsNone(get_profile("frontline").prompt_registry.get("sx01"))
 
     def test_no_dynamic_short_module(self):
         self.assertNotIn("sx01", sys.modules)

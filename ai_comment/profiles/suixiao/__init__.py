@@ -40,7 +40,7 @@ def prompt_key(values: list) -> str:
     return PROMPT_KEY
 
 
-# 业务线默认配置：只覆盖与 daily 不同的项，仍可被同名 AC_* 环境变量覆盖
+# 业务线默认配置：只覆盖与 frontline 不同的项，仍可被同名 AC_* 环境变量覆盖
 SETTING_DEFAULTS = {
     "update_hour": 0,
     "update_minute": 0,

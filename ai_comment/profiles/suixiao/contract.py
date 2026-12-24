@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 
-from ai_comment.contract.columns import normalize_null
+from ai_comment.contract.normalize import normalize_null
 
 # 输入列位置（与 SxQaInput 的构造参数顺序一致）
 SX_INPUT_FIELDS: tuple = ("employee_id", "grade", "star", "prod_capacity")

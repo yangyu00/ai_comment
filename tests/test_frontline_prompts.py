@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import unittest
 
-from ai_comment import prompts
-from ai_comment.prompts.ai01.prompt import AI01_RULES, QaInput
-from ai_comment.prompts.ai02.prompt import AI02_RULES
+from ai_comment.profiles import get_profile
+from ai_comment.profiles.frontline.prompts import AI01_RULES, QaInput
+from ai_comment.profiles.frontline.prompts import AI02_RULES
 from ai_comment.prompts.base import PromptPackage
+
+prompt_registry = get_profile("frontline").prompt_registry
 
 ROW = [
     "2015-12-20", "17", "聊城", "9", "聊城东阿", "SQ.LQ.09.01.01",
@@ -26,23 +28,23 @@ LLM_RESULT = (
 
 class PromptRegistryTest(unittest.TestCase):
     def test_registry_covers_all_type_ids(self):
-        packages = dict(prompts.prompt_registry.list_packages())
+        packages = dict(prompt_registry.list_packages())
         self.assertEqual(set(packages), {"1", "2", "3"})
         self.assertIsInstance(packages["1"], PromptPackage)
         self.assertIs(packages["2"], packages["3"])   # ai02 同时负责 2/3
-        self.assertIsNone(prompts.prompt_registry.get("999"))
+        self.assertIsNone(prompt_registry.get("999"))
 
     def test_no_dynamic_module_duplication(self):
         """生产注册的类就是静态导入的类，且没有按路径 exec 出的短名模块。"""
         import sys
-        from ai_comment.prompts.ai01 import prompt as static_module
-        obj = prompts.prompt_registry.get("1")
+        from ai_comment.profiles.frontline import prompts as static_module
+        obj = prompt_registry.get("1")
         self.assertIs(obj.QaInput, static_module.QaInput)
         self.assertNotIn("ai01", sys.modules)
-        self.assertIn("ai_comment.prompts.ai01.prompt", sys.modules)
+        self.assertIn("ai_comment.profiles.frontline.prompts", sys.modules)
 
     def test_prompt_object_exposes_contract(self):
-        obj = prompts.prompt_registry.get("1")
+        obj = prompt_registry.get("1")
         self.assertEqual(obj.type_ids, ("1",))
         self.assertIn("绩效教练", obj.sys_prompt)
         self.assertEqual(set(obj.prompt_args), {"ranking_aggregation", "pre_comment"})
@@ -51,13 +53,13 @@ class PromptRegistryTest(unittest.TestCase):
         self.assertIn("销售能力卓越", rendered)
 
     def test_sys_prompt_is_rendered_from_rules(self):
-        from ai_comment.prompts.text import render_sys_prompt
-        self.assertEqual(prompts.prompt_registry.get("1").sys_prompt,
+        from ai_comment.profiles.frontline.text import render_sys_prompt
+        self.assertEqual(prompt_registry.get("1").sys_prompt,
                          render_sys_prompt(AI01_RULES))
-        self.assertEqual(prompts.prompt_registry.get("2").sys_prompt,
+        self.assertEqual(prompt_registry.get("2").sys_prompt,
                          render_sys_prompt(AI02_RULES))
-        self.assertIn("一般：排名50%-90%", prompts.prompt_registry.get("1").sys_prompt)
-        self.assertIn("一般：排名50%-80%", prompts.prompt_registry.get("2").sys_prompt)
+        self.assertIn("一般：排名50%-90%", prompt_registry.get("1").sys_prompt)
+        self.assertIn("一般：排名50%-80%", prompt_registry.get("2").sys_prompt)
 
 
 class PromptTextFrozenTest(unittest.TestCase):
@@ -78,14 +80,14 @@ class PromptTextFrozenTest(unittest.TestCase):
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def test_sys_prompts_match_0_3_0_byte_for_byte(self):
-        self.assertEqual(self._sha(prompts.prompt_registry.get("1").sys_prompt),
+        self.assertEqual(self._sha(prompt_registry.get("1").sys_prompt),
                          self.BASELINE["ai01_sys"])
-        self.assertEqual(self._sha(prompts.prompt_registry.get("2").sys_prompt),
+        self.assertEqual(self._sha(prompt_registry.get("2").sys_prompt),
                          self.BASELINE["ai02_sys"])
 
     def test_role_wording_is_unchanged(self):
         for type_id in ("1", "2", "3"):
-            text = prompts.prompt_registry.get(type_id).sys_prompt
+            text = prompt_registry.get(type_id).sys_prompt
             with self.subTest(type_id=type_id):
                 self.assertEqual(text.count("营业员"), 3)
                 self.assertNotIn("店总", text)
@@ -95,7 +97,7 @@ class PromptTextFrozenTest(unittest.TestCase):
         for type_id in ("1", "2"):
             with self.subTest(type_id=type_id):
                 self.assertEqual(self._sha(
-                    prompts.prompt_registry.get(type_id).user_prompt_template.template),
+                    prompt_registry.get(type_id).user_prompt_template.template),
                     self.BASELINE["user_template"])
 
     def test_rules_carry_no_wording(self):
@@ -126,7 +128,7 @@ class RatingTest(unittest.TestCase):
 
 class OutputParseTest(unittest.TestCase):
     def _output(self):
-        return prompts.prompt_registry.get("1").QaOutput(QaInput(*ROW))
+        return prompt_registry.get("1").QaOutput(QaInput(*ROW))
 
     def test_three_sections_become_json(self):
         out = self._output()

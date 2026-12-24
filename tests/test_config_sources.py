@@ -18,7 +18,12 @@ class SingleSourceTest(unittest.TestCase):
         self.assertEqual(PROJECT_ROOT, Path.cwd())
 
     def test_settings_defaults_have_one_definition(self):
-        self.assertEqual(Settings(), Settings.default())
+        """平台默认值单源；业务默认值由 frontline 预设单源给出，二者不重复定义。"""
+        from ai_comment.profiles import get_profile
+        self.assertEqual(Settings.default(), Settings.from_env({}))
+        prefix = get_profile("frontline").setting_defaults["input_prefix"]
+        self.assertEqual(Settings.default().input_prefix, prefix)
+        self.assertEqual(Settings().input_prefix, "")   # 平台中性兜底不含业务值
         self.assertEqual(sm._SETTINGS_DEFAULTS["batch_size"], Settings().batch_size)
         self.assertEqual(sm._MODEL_DEFAULTS["timeout_seconds"], Settings().model.timeout_seconds)
         self.assertEqual(sm._SFTP_DEFAULTS["port"], Settings().sftp.port)
@@ -28,13 +33,14 @@ class SingleSourceTest(unittest.TestCase):
             self.assertFalse(hasattr(sm, name))
 
     def test_prompt_classes_come_from_static_modules(self):
-        from ai_comment import prompts
-        from ai_comment.prompts.ai01 import prompt as ai01
-        from ai_comment.prompts.ai02 import prompt as ai02
-        self.assertIsInstance(prompts.prompt_registry.get("1"), PromptPackage)
-        self.assertIs(prompts.prompt_registry.get("1").QaInput, ai01.QaInput)
-        self.assertIs(prompts.prompt_registry.get("3").QaInput, ai02.QaInput)
+        from ai_comment.profiles import get_profile
+        from ai_comment.profiles.frontline import prompts
+        registry = get_profile("frontline").prompt_registry
+        self.assertIsInstance(registry.get("1"), PromptPackage)
+        self.assertIs(registry.get("1").QaInput, prompts.QaInput)
+        self.assertIs(registry.get("3").QaInput, prompts.QaInput2)
         self.assertNotIn("ai01", sys.modules)
+        self.assertNotIn("prompt_registry", vars(sys.modules["ai_comment.prompts"]))
 
     def test_legacy_duplicated_modules_are_gone(self):
         base = ROOT / "ai_comment"

@@ -1,7 +1,9 @@
-"""集中配置：唯一默认值源、路径工厂与任务配置投影。
+"""集中配置：平台默认值、路径工厂与任务配置投影。
 
-- ``Settings`` 的 dataclass 字段默认值是全项目唯一的默认值定义处；
-  ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
+- ``Settings`` 的字段默认值只是**平台中性兜底**（不含任何业务线专属值）；
+  命名、调度、轮询、身份标识等业务差异全部来自 ``profiles/<name>/`` 的
+  ``SETTING_DEFAULTS``，由 ``from_env()`` 合并，同名 ``AC_*`` 仍为最高优先级。
+- ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
   默认值由 ``dataclasses.fields()`` 派生，声明表不重复写默认值。
 - 项目根 = 启动工作目录（容器 ``-w /app``，裸机在项目根运行），
   源码挂载与安装到 site-packages 行为一致。
@@ -18,13 +20,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Mapping, Optional
 
-from ai_comment.profiles import PROFILE_NAMES, get_profile
+from ai_comment.profiles import DEFAULT_PROFILE, PROFILE_NAMES, get_profile
 
 PROJECT_ROOT = Path.cwd()
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_TYPE_IDS = frozenset({"1", "2", "3"})
 
 
 class ConfigurationError(RuntimeError):
@@ -51,30 +51,29 @@ class ModelSettings:
 
 @dataclass(frozen=True)
 class Settings:
-    # 业务线：daily（默认）| suixiao；差异项由 profile 描述，默认值随业务线切换
-    profile: str = "daily"
+    # 业务线：frontline（默认）| suixiao | zhixiao；业务差异由 profile 预设给出
+    profile: str = DEFAULT_PROFILE
     input_suffix: str = ""      # 空 = 回落 file_main_suffix
     output_suffix: str = ""     # 空 = 回落 file_main_suffix
 
-    # 调度
-    update_hour: int = 17
-    update_minute: int = 55
+    # 平台中性兜底值；from_env() 会用当前业务线的 SETTING_DEFAULTS 覆盖
+    update_hour: int = 0
+    update_minute: int = 0
     update_second: int = 0
     update_day_of_month: Optional[int] = None
-    delay_second: int = 300
+    delay_second: int = 0
 
-    # 业务
-    type_ids: frozenset = DEFAULT_TYPE_IDS
-    batch_size: int = 12
+    type_ids: frozenset = frozenset()
+    batch_size: int = 1
 
     # 文件命名契约（下游按位置解析，勿随意修改）
-    input_prefix: str = "F09219"
-    output_prefix_csv: str = "WA0285"
+    input_prefix: str = ""
+    output_prefix_csv: str = ""
     file_main_suffix: str = "csv"
     local_input_dir: Path = PROJECT_ROOT / "inbox"
     local_output_dir: Path = PROJECT_ROOT / "output"
-    remote_input_dir: str = "/ftpdata2/data_reverse/wangsi/app_file"
-    remote_output_dir: str = "/bassgpfs2/data_reverse/wangsi"
+    remote_input_dir: str = ""
+    remote_output_dir: str = ""
     interval_seconds: int = 600
     retry_times: int = 120
 
@@ -86,11 +85,6 @@ class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
 
     # ---- 路径与文件名工厂 ----
-    @staticmethod
-    def file_inner_time_str(trigger_time: datetime) -> str:
-        """daily 业务线：触发时间 → 文件名中的 14 位时间戳，如 2025-12-21 → 20251221000000。"""
-        return f"{trigger_time.year}{trigger_time.month:02d}{trigger_time.day:02d}000000"
-
     def profile_obj(self):
         """当前业务线的静态描述（不含 IO，由 config 层下发给任务侧）。"""
         return get_profile(self.profile)

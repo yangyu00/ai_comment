@@ -7,16 +7,16 @@ import unittest
 from pathlib import Path
 
 from ai_comment.config.settings import Settings
-from ai_comment.contract.columns import (
-    INPUT_COLUMNS, OUTPUT_COLUMNS, OUTPUT_FIELDS,
-    normalize_null, parse_comment,
+from ai_comment.contract.normalize import normalize_null
+from ai_comment.profiles.frontline.columns import (
+    INPUT_COLUMNS, OUTPUT_COLUMNS, OUTPUT_FIELDS, parse_comment,
 )
-from ai_comment.contract.render import QaOutputBase
-from ai_comment.prompts.ai01.prompt import QaInput
+from ai_comment.profiles.frontline.render import QaOutputBase
+from ai_comment.profiles.frontline.prompts import QaInput
 
 ROOT = Path(__file__).resolve().parent.parent
-INPUT_SAMPLE = ROOT / "io_samples" / "F0921920251221000000.csv"
-OUTPUT_SAMPLE = ROOT / "io_samples" / "WA028520251221000000.csv"
+INPUT_SAMPLE = ROOT / "io_samples" / "frontline" / "F0921920251221000000.csv"
+OUTPUT_SAMPLE = ROOT / "io_samples" / "frontline" / "WA028520251221000000.csv"
 
 
 def read_tsv(path: Path):

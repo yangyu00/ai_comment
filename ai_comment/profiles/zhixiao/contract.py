@@ -20,7 +20,7 @@
 
 from __future__ import annotations
 
-from ai_comment.contract.columns import normalize_null
+from ai_comment.contract.normalize import normalize_null
 from ai_comment.profiles.suixiao.contract import extract_comment_payload
 
 # 输入列位置（与 ZxQaInput 的构造参数顺序一致）

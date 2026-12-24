@@ -26,11 +26,11 @@ logger = logging.getLogger(__name__)
 
 TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 
-DAILY_CYCLE_SECONDS = 24 * 3600
+SCHEDULE_CYCLE_SECONDS = 24 * 3600
 FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
 
 # 进程内批次互斥，防同进程批次重叠（跨进程互斥另见 runtime.lock）
-_DAILY_LOCK = asyncio.Lock()
+_SCHEDULE_LOCK = asyncio.Lock()
 
 
 def parse_args(argv: list | None = None) -> argparse.Namespace:
@@ -46,7 +46,7 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     parser.add_argument("--cleanup-only", action="store_true", help="只做一次保留期清理")
     parser.add_argument("--check", action="store_true", help="只校验配置与路径，不连任何外部服务")
     parser.add_argument("--profile", default=None,
-                        help="业务线：daily（默认）| suixiao | zhixiao；等价于设置 AC_PROFILE，优先级最高")
+                        help="业务线：frontline（默认）| suixiao | zhixiao；等价于设置 AC_PROFILE，优先级最高")
     parser.add_argument("--log-level", default="INFO", help="日志级别，默认 INFO")
     parser.add_argument("--env-file", default=None, metavar="PATH", help="指定 .env 路径")
     parser.add_argument("--no-env-file", action="store_true", help="完全忽略 .env，只使用进程环境变量")
@@ -94,14 +94,14 @@ async def run_pipeline(settings: Settings, trigger_time: datetime, spec: int = 0
     await scheduler.run()
 
 
-async def run_daily(settings: Settings) -> None:
+async def run_scheduled(settings: Settings) -> None:
     """常驻每日调度：跨进程互斥、每日清理、超期兜底。"""
 
     async def _cycle():
-        if _DAILY_LOCK.locked():
+        if _SCHEDULE_LOCK.locked():
             logger.error("上一批次尚未结束，跳过本次调度（避免批次重叠与重复回传）")
             return
-        async with _DAILY_LOCK:
+        async with _SCHEDULE_LOCK:
             fd = await asyncio.to_thread(file_lock.acquire, settings.lock_path())
             if fd is None:
                 logger.error("另一实例持有批次锁，跳过本次调度（避免重复回传）")
@@ -165,7 +165,7 @@ async def run(settings: Settings, args: argparse.Namespace) -> None:
     logger.info("常驻调度启动，业务线 %s，%02d:%02d:%02d 唤起（月内指定日 %s）",
                 settings.profile, settings.update_hour, settings.update_minute,
                 settings.update_second, settings.update_day_of_month or "每天")
-    await run_daily(settings)
+    await run_scheduled(settings)
 
 
 def main(argv: list | None = None) -> int:

@@ -24,12 +24,12 @@ ai_comment 容器运行说明
 
 2. 准备配置
 ------------
-  cp .env.example .env && vi .env          # daily 口径（默认）
+  cp .env.example .env && vi .env          # frontline 口径（默认）
   跑随销月度业务线：cp .env.suixiao.example .env && vi .env
   跑直销日度业务线：cp .env.zhixiao.example .env && vi .env
   这两份最小模板只含 AC_PROFILE 与 6 项凭据，命名 / 调度 / 轮询 / 目录等
   差异由 ai_comment/profiles/<业务线> 的预设提供；.env.example 里显式写出的
-  daily 值优先级更高，会遮蔽其它业务线预设，模板不要混用。
+  frontline 值优先级更高，会遮蔽其它业务线预设，模板不要混用。
 
   跑分析 / 调度需要 6 项凭据（三条业务线相同）：
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD（端口默认 22）

@@ -1,6 +1,6 @@
-"""输出行渲染与三段式评语解析（唯一的输出实现处）。
+"""frontline 业务线专属：输出行渲染与三段式评语解析。
 
-列顺序来自 contract.columns.OUTPUT_FIELDS；
+列顺序来自同目录 ``columns.OUTPUT_FIELDS``；
 三段式 JSON 的结构与标题在本模块固定，模型返回的自由文本在此收敛为契约格式。
 """
 

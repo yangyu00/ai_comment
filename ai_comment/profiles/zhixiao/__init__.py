@@ -21,7 +21,7 @@ from __future__ import annotations
 from ai_comment.prompts.base import PromptPackage
 from ai_comment.prompts.registry import PromptRegistry
 
-from .. import Profile, get_profile
+from .. import Profile, day_based_inner_time_str
 from .contract import ZxQaInput, ZxQaOutput
 from .text import ZX_SYS_PROMPT, ZX_USER_PROMPT_TEMPLATE
 
@@ -34,12 +34,11 @@ def prompt_key(values: list) -> str:
     return PROMPT_KEY
 
 
-def file_inner_time_str(trigger_time):
-    """按日契约：与 daily 业务线共用同一时间戳规则，避免重复定义。"""
-    return get_profile("daily").file_inner_time_str(trigger_time)
+# 按日契约：与 frontline 共用平台层的同一时间戳规则，避免重复定义
+file_inner_time_str = day_based_inner_time_str
 
 
-# 业务线默认配置：只覆盖与 daily 不同的项，仍可被同名 AC_* 环境变量覆盖
+# 业务线默认配置：只覆盖与 frontline 不同的项，仍可被同名 AC_* 环境变量覆盖
 SETTING_DEFAULTS = {
     "update_hour": 17,
     "update_minute": 0,

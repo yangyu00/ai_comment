@@ -18,6 +18,3 @@ class PromptRegistry:
 
     def list_packages(self):
         return list(self._packages.items())
-
-
-prompt_registry = PromptRegistry()

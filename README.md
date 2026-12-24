@@ -1,8 +1,8 @@
 # ai_comment
 
-营业厅人员 **AI 绩效评语生成** 的每日批处理服务。
+营业厅人员 **AI 绩效评语生成** 的批处理平台，承载三条**平级**业务线：`frontline`（原 ai_comment_frontline）、`suixiao`、`zhixiao`。包名 `ai_comment` 只是平台/工程名，不代表某条业务线高一级；三条业务的契约、提示词与预设都在 `ai_comment/profiles/<name>/` 下。
 
-一句话链路：SFTP 当天唯一 `F09219` 文件 → 逐条大模型生成三段式评语 → `WA0285` 明细并立即回传。触发时间由 `AC_UPDATE_HOUR:AC_UPDATE_MINUTE` + `AC_DELAY_SECOND` 决定（默认 17:55 唤起、18:00 触发）。
+默认业务线 frontline 的一句话链路：SFTP 当天唯一 `F09219` 文件 → 逐条大模型生成三段式评语 → `WA0285` 明细并立即回传。触发时间由 `AC_UPDATE_HOUR:AC_UPDATE_MINUTE` + `AC_DELAY_SECOND` 决定（默认 17:55 唤起、18:00 触发）。
 
 ---
 
@@ -10,13 +10,13 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 分层 | `config / contract / pipeline / prompts / runtime / clients` 六层，依赖单向，无 `sys.path` hack |
-| 业务线 | `profiles/` 只描述差异（提示词包、命名契约、调度、默认配置）；`daily` / `suixiao` / `zhixiao` 三条并列，共用全部工程化能力 |
-| 配置 | `Settings` 的 dataclass 字段默认值是**唯一**默认值源；声明表只写键名与类型；无进程内全局单例，实例由 `cli` 显式下传 |
+| 分层 | 平台层 `config / contract / pipeline / prompts / runtime / clients` 六层 + `profiles/` 三条业务线；依赖单向，无 `sys.path` hack |
+| 业务线 | `profiles/frontline`、`profiles/suixiao`、`profiles/zhixiao` 目录平级，各自持有提示词、契约与预设，共用全部平台能力 |
+| 配置 | `Settings` 字段只是平台中性兜底；业务默认值由各业务线 `SETTING_DEFAULTS` 单源给出；声明表只写键名与类型；无全局单例，实例由 `cli` 显式下传 |
 | 项目根 | 启动工作目录（`Path.cwd()`）；容器 `-w /app`，裸机在项目根运行 |
 | 依赖 | `requirements.txt` 为唯一事实源，带主版本上界；`pyproject.toml` 动态依赖读取它；容器镜像只装依赖 |
-| 数据契约 | `contract/columns.py` 固定 20 列顺序，`contract/render.py` 唯一渲染/解析处 |
-| 提示词 | 静态注册 + `RatingRules` 阈值表驱动，ai01/ai02 只保留阈值与身份标识，无按路径动态导入 |
+| 数据契约 | 平台 `contract/normalize.py` 只管空值口径；列数、渲染与解析分别由各业务线 `profiles/<name>/` 持有 |
+| 提示词 | 平台 `prompts/` 只留 `PromptPackage` / `PromptRegistry` 抽象；frontline 的 ai01/ai02 等具体文案与阈值下沉到业务线目录，无按路径动态导入 |
 | 原子性 | 输入 `.part` 原子下载、输出 `.part` 原子写，异常均清理半成品 |
 | 客户端 | `clients/` 集中外部 IO；paramiko 连接/信道带超时，aiohttp 整批次复用会话 |
 | 调度 | `runtime/scheduler.py` 顺序调度；进程内 `asyncio.Lock` + 跨进程 `fcntl` 文件锁双重互斥 |
@@ -26,7 +26,7 @@
 
 ---
 
-## 2. 它做什么
+## 2. frontline 业务线做什么
 
 输入是一行一个人员/厅店的产能与同类型厅排名数据，输出同样是一行一条记录，仅把「评语」列换成如下 JSON 字符串：
 
@@ -34,7 +34,7 @@
 {"title1": "能力定位", "content1": "...", "title2": "关键数据", "content2": "...", "title3": "训练建议", "content3": "..."}
 ```
 
-评级口径由 `prompts/ai0*/prompt.py` 的 `RatingRules` 阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异只在阈值：ai01 销售 30/50/90、转型 30/70；ai02 销售 30/50/80、转型 30/80。系统提示词与用户提示词模板冻结在 `prompts/text.py`，由 `RatingRules` 填入 `SYS_PROMPT_TEMPLATE` 的 `${sales_top}` / `${sales_good}` / `${tc_top}` 三个数字与 `${sales_rules}` / `${tc_rules}` 两行等级规则，其余文案冻结不动。
+评级口径由 `profiles/frontline/prompts.py` 的 `RatingRules` 阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异只在阈值：ai01 销售 30/50/90、转型 30/70；ai02 销售 30/50/80、转型 30/80。系统提示词与用户提示词模板冻结在 `profiles/frontline/text.py`，由 `RatingRules` 填入 `SYS_PROMPT_TEMPLATE` 的 `${sales_top}` / `${sales_good}` / `${tc_top}` 三个数字与 `${sales_rules}` / `${tc_rules}` 两行等级规则，其余文案冻结不动。
 
 ### 处理流水线
 
@@ -56,34 +56,33 @@
 ```
 .
 ├── pyproject.toml / requirements.txt   # 后者为依赖唯一事实源（带上界）；pandas / aiohttp / paramiko
-├── .env.example                        # daily 口径的全部可覆盖项占位模板
-├── .env.suixiao.example / .env.zhixiao.example   # suixiao / zhixiao 口径最小模板（只含开关与 6 项凭据）
-├── .gitignore / .dockerignore           # .gitignore 忽略 .env、inbox/、output/、日志与 .part/.tmp 等；.dockerignore 忽略 .env、inbox/、output/ 等
+├── .env.example                        # frontline 口径的全部可覆盖项占位模板
+├── .env.suixiao.example / .env.zhixiao.example   # 另两条业务线最小模板（只含开关与 6 项凭据）
+├── .gitignore / .dockerignore           # .gitignore 忽略 .env、inbox/、output/、日志与 .part/.tmp 等
 ├── README.md / how_to_run.txt          # 架构与数据契约 / 容器运行说明
 ├── Dockerfile / run.sh                 # 运行时镜像 / 一键启动脚本
-├── io_samples/                         # 输入 / 输出对照样例（daily 20 列 TSV；suixiao 4 列 TSV；zhixiao 输入 3 列 / 输出 4 列 TSV）
-│   ├── F0921920251221000000.csv / WA028520251221000000.csv
-│   ├── suixiao/                        # 字段形态取自真实 AVL 的 head -10，仅 10 行
-│   │   ├── F0927720261201000000.AVL
-│   │   └── WA031520261201000000.csv
-│   └── zhixiao/                        # 字段形态取自真实 AVL 的 head -10，仅 10 行
-│       ├── F0927620261223000000.AVL
-│       └── WA031420261223000000.csv
+├── io_samples/                         # 三条业务线各自的输入 / 输出对照样例
+│   ├── frontline/                      # 20 列 TSV（F09219 → WA0285）
+│   ├── suixiao/                        # 4 列 TSV，字段形态取自真实 AVL 的 head -10
+│   └── zhixiao/                        # 输入 3 列 / 输出 4 列 TSV，取自真实 AVL 的 head -10
 ├── inbox/                              # SFTP 拉回的当天输入（运行期生成，已忽略）
 ├── output/                             # 唯一输出目录（运行期生成，已忽略；含 .batch.lock）
 ├── tests/                              # 14 个文件、136 项全离线 unittest
-├── ai_comment/                         # 可安装 Python 包
+├── ai_comment/                         # 可安装 Python 包（平台名，不是业务线名）
 │   ├── __main__.py / cli.py             # 统一入口、参数解析、常驻生命周期与退出码
-│   ├── config/                          # settings.py（默认值源 + 路径工厂）、env.py
-│   ├── profiles/                        # 业务线差异：daily / suixiao / zhixiao（契约、提示词、预设）
-│   ├── contract/                        # columns.py（daily 20 列契约）、render.py（三段式渲染）
+│   ├── config/                          # settings.py（中性兜底 + 路径工厂）、env.py
+│   ├── contract/                        # normalize.py（三条业务线共用的空值口径）
+│   ├── prompts/                         # base.py（PromptPackage）、registry.py（PromptRegistry）
+│   ├── profiles/                        # 三条平级业务线，平台层不含任何业务契约/文案
+│   │   ├── frontline/                   # columns / base / render / text / prompts + SETTING_DEFAULTS
+│   │   ├── suixiao/                     # contract / text + SETTING_DEFAULTS
+│   │   └── zhixiao/                     # contract / text + SETTING_DEFAULTS
 │   ├── pipeline/                        # fetch.py / generate.py / upload.py / atomic_io.py
-│   ├── prompts/                         # registry.py / base.py / text.py / ai01 / ai02
 │   ├── runtime/                         # scheduler.py / retention.py / logging_conf.py / lock.py
 │   └── clients/                         # model_client.py / sftp_client.py
 ```
 
-依赖方向：`cli` → `pipeline` / `prompts` / `runtime` → `clients` / `contract` / `config`。外部 IO 只集中在 `clients/`，便于测试注入假客户端。
+依赖方向：`cli` → `profiles` / `pipeline` / `runtime` → `clients` / `contract` / `config`。业务线目录只被 `profiles` 加载，平台各层不反向引用业务契约；外部 IO 只集中在 `clients/`，便于测试注入假客户端。
 
 ---
 
@@ -91,7 +90,7 @@
 
 启动顺序固定为 `configure_logging → apply_env_file → Settings.from_env → validate`。进程环境变量优先于 `.env`；`.env` 只在启动时读一次；日志只打印键名不打印值。`Settings` 实例由 `cli` 显式传给 `run()`，再由 `transport_config()` 投影成任务字典，任务侧不读环境变量、不读全局单例。
 
-**默认值只写一次**：`Settings` / `ModelSettings` / `SftpSettings` 的 dataclass 字段默认值是唯一来源，`_SETTINGS_FIELDS` 等声明表只声明 `AC_*` 键名与类型，`from_env()` 用 `dataclasses.fields()` 派生默认值。`Settings()` 与 `Settings.default()` 同构造路径（后者为 `cls.from_env({})`），由 `tests/test_settings.py` / `test_config_sources.py` 断言。
+**默认值分层、各自单源**：`Settings` / `ModelSettings` / `SftpSettings` 的 dataclass 字段默认值只是平台中性兜底（不含业务线专属值），`_SETTINGS_FIELDS` 等声明表只声明 `AC_*` 键名与类型，`from_env()` 用 `dataclasses.fields()` 派生兜底值，再合并当前业务线 `SETTING_DEFAULTS`。`Settings.default()` 走 `cls.from_env({})` 即生产同一构造路径；`Settings()` 只代表中性兜底，二者不再等价，由 `tests/test_settings.py` / `test_config_sources.py` 分别断言。
 
 ### 必填凭据（6 项，缺失即退出码 2）
 
@@ -102,9 +101,11 @@
 
 ### 全部可覆盖项
 
+下表的「默认」列是 **frontline 业务线预设**取值；切到其它业务线时以各自 `SETTING_DEFAULTS` 为准。
+
 | 分组 | 键 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| 业务线 | `AC_PROFILE` | `daily` | `daily` / `suixiao` / `zhixiao`；切换后未显式设置的项采用该业务线预设 |
+| 业务线 | `AC_PROFILE` | `frontline` | `frontline` / `suixiao` / `zhixiao`；切换后未显式设置的项采用该业务线预设 |
 | 调度 | `AC_UPDATE_HOUR` / `AC_UPDATE_MINUTE` / `AC_UPDATE_SECOND` | 17 / 55 / 0 | 每日唤起时刻 |
 | 调度 | `AC_UPDATE_DAY_OF_MONTH` | 空 | 空=每天；1–31=每月特定日 |
 | 调度 | `AC_DELAY_SECOND` | 300 | 批次触发时间 = 调度时刻 + 本值 |
@@ -121,17 +122,17 @@
 
 `--cleanup-only` 与 `--check` 以 `strict=False` 校验，不要求外部凭据；其余模式严格校验 6 项凭据与全部取值范围。`--check` 只打印配置摘要，不创建目录、不做清理、不连外部服务。
 
-取值范围与缺失行为：`validate()` 逐项限定 `AC_UPDATE_HOUR` 0~23、`AC_UPDATE_MINUTE` / `AC_UPDATE_SECOND` 0~59、`AC_UPDATE_DAY_OF_MONTH` 空或 1~31、`AC_DELAY_SECOND` ≥ 0、`AC_BATCH_SIZE` ≥ 1、`AC_INTERVAL_SECONDS` > 0、`AC_RETRY_TIMES` ≥ 0、`AC_RETENTION_DAYS` ≥ 1、`AC_MODEL_TIMEOUT_SECONDS` > 0、`AC_MODEL_MAX_RETRIES` ≥ 0、`AC_SFTP_PORT` 1~65535、`AC_TYPE_IDS` 不能为空；越界抛 `ConfigurationError`，`cli.main()` 返回退出码 2。除 6 项必填凭据外，环境变量为空或未设置时由 `_read_env()` 回落到 `Settings` / `ModelSettings` / `SftpSettings` 的 dataclass 字段默认值；`AC_LOCAL_INPUT_DIR` / `AC_LOCAL_OUTPUT_DIR` 相对值按 `PROJECT_ROOT` 解析，`AC_UPDATE_DAY_OF_MONTH` 空串解析为 `None`，`AC_TYPE_IDS` 按逗号切分为 `frozenset`。
+取值范围与缺失行为：`validate()` 逐项限定 `AC_UPDATE_HOUR` 0~23、`AC_UPDATE_MINUTE` / `AC_UPDATE_SECOND` 0~59、`AC_UPDATE_DAY_OF_MONTH` 空或 1~31、`AC_DELAY_SECOND` ≥ 0、`AC_BATCH_SIZE` ≥ 1、`AC_INTERVAL_SECONDS` > 0、`AC_RETRY_TIMES` ≥ 0、`AC_RETENTION_DAYS` ≥ 1、`AC_MODEL_TIMEOUT_SECONDS` > 0、`AC_MODEL_MAX_RETRIES` ≥ 0、`AC_SFTP_PORT` 1~65535、`AC_TYPE_IDS` 不能为空；越界抛 `ConfigurationError`，`cli.main()` 返回退出码 2。除 6 项必填凭据外，环境变量为空或未设置时由 `_read_env()` 回落到「当前业务线预设 + `Settings` / `ModelSettings` / `SftpSettings` 的中性兜底」；`AC_LOCAL_INPUT_DIR` / `AC_LOCAL_OUTPUT_DIR` 相对值按 `PROJECT_ROOT` 解析，`AC_UPDATE_DAY_OF_MONTH` 空串解析为 `None`，`AC_TYPE_IDS` 按逗号切分为 `frozenset`。
 
 SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sftp_client.py` 的固定常量，不占用新的环境变量。
 
 ### 业务线预设（AC_PROFILE）
 
-`ai_comment/profiles/` 只描述业务线差异：`Settings` 的 dataclass 默认值是 `daily` 的默认值源，另两条业务线的预设分别写在 `profiles/suixiao/__init__.py::SETTING_DEFAULTS` 与 `profiles/zhixiao/__init__.py::SETTING_DEFAULTS`，叠在前者之上；同名 `AC_*` 环境变量仍是最高优先级。`--profile` 等价于设置 `AC_PROFILE` 且优先级最高。
+`ai_comment/profiles/` 下三条业务线目录平级，各自在 `__init__.py::SETTING_DEFAULTS` 给出全部业务差异：`frontline`（原 ai_comment_frontline）、`suixiao`、`zhixiao`。`Settings` 的 dataclass 默认值只是平台中性兜底，不偏向任何一条业务线；同名 `AC_*` 环境变量仍是最高优先级。`--profile` 等价于设置 `AC_PROFILE` 且优先级最高。
 
 **优先级：进程环境变量 > `.env` > 业务线预设 > dataclass 默认值。**
 
-| 项 | daily（默认） | suixiao | zhixiao |
+| 项 | frontline（默认） | suixiao | zhixiao |
 | --- | --- | --- | --- |
 | 唤起 | 每天 17:55:00，+300s 触发 | 每月 2 日 00:00:00，+300s 触发 | 每天 17:00:00，+300s 触发 |
 | 输入 | `F09219{YYYYMMDD}000000.csv` | `F09277{YYYYMM}01000000.AVL` | `F09276{YYYYMMDD}000000.AVL` |
@@ -143,7 +144,7 @@ SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sft
 | 轮询 | 600s × 120 次 | 3600s × 500 次 | 600s × 120 次 |
 | 常驻超期兜底 | 24h 唤起周期 | 28 天唤起周期（最短月） | 24h 唤起周期 |
 
-切到 suixiao / zhixiao 请分别用 `.env.suixiao.example` / `.env.zhixiao.example`（只含开关与 6 项凭据）：`.env.example` 里显式写出的 daily 值会遮蔽其它业务线预设。`Settings.validate()` 拒绝未知业务线名，CLI 返回退出码 2；`--check` 会打印当前业务线与示例输入 / 输出文件名。
+切到 suixiao / zhixiao 请分别用 `.env.suixiao.example` / `.env.zhixiao.example`（只含开关与 6 项凭据）：`.env.example` 里显式写出的 frontline 值会遮蔽其它业务线预设。`Settings.validate()` 拒绝未知业务线名，CLI 返回退出码 2；`--check` 会打印当前业务线与示例输入 / 输出文件名。
 
 ---
 
@@ -203,7 +204,9 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 ## 6. 数据契约
 
-输入 / 输出均为 **Tab 分隔、无表头、UTF-8、固定 20 列** 的 TSV，后缀是 `.csv`，不要按逗号解析。列顺序唯一定义在 `contract/columns.py::OUTPUT_FIELDS`（`INPUT_COLUMNS` / `OUTPUT_COLUMNS` 同序），`QaOutputBase.__str__` 直接遍历该常量：
+三条业务线各有一套契约，分别由 `profiles/<name>/` 持有；平台层只共用空值归一化口径，不规定列数。本节先给出 frontline 的 20 列契约。
+
+输入 / 输出均为 **Tab 分隔、无表头、UTF-8、固定 20 列** 的 TSV，后缀是 `.csv`，不要按逗号解析。列顺序唯一定义在 `profiles/frontline/columns.py::OUTPUT_FIELDS`（`INPUT_COLUMNS` / `OUTPUT_COLUMNS` 同序），`QaOutputBase.__str__` 直接遍历该常量：
 
 | # | 字段 | 说明 |
 | --- | --- | --- |
@@ -220,7 +223,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 | 19 | 评语 | 输入侧为占位（`\N`）；输出侧为三段式评语 JSON |
 | 20 | 身份标识 | `1` 营业员、`2` 单厅店总、`3` 多厅店总 |
 
-空值记号 `\N` / `NULL` / `null` 归一化为 `""`（`columns.normalize_null`），由 `pipeline/generate.py` 在读取层对每一列生效；pandas 默认 NA 解析已关闭，输出不会再出现 `nan`。文件命名由 `Settings` 路径工厂统一生成：`F09219{YYYYMMDD}000000.csv` → `WA0285{YYYYMMDD}000000.csv`，`transport_config()` 把四个已解析路径下发给任务。`io_samples/` 两份样例与 `tests/test_contracts.py`、`test_pipeline.py` 逐段核验列数、无表头、透传字段、渲染顺序与三段 JSON。
+空值记号 `\N` / `NULL` / `null` 归一化为 `""`（平台公共 `contract/normalize.py::normalize_null`，三条业务线共用），由 `pipeline/generate.py` 在读取层对每一列生效；pandas 默认 NA 解析已关闭，输出不会再出现 `nan`。文件命名由 `Settings` 路径工厂统一生成：`F09219{YYYYMMDD}000000.csv` → `WA0285{YYYYMMDD}000000.csv`，`transport_config()` 把四个已解析路径下发给任务。`io_samples/frontline/` 两份样例与 `tests/test_frontline_contract.py`、`test_pipeline.py` 逐段核验列数、无表头、透传字段、渲染顺序与三段 JSON。
 
 ---
 
@@ -234,7 +237,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 真实 AVL 的字段取值（已核对 `head -10`）：工号为短标识串；职级为 `0` / `中级` / `高级`；星级为 `无星` / `三星` / `四星` / `五星`；产能标签为「低产 / 高产」×「低销 / 高销」的四字组合，如 `低产低销`、`高产高销`。职级列只参与输入绑定，不出现在输出中；`0` 是普通取值而非空值记号，不做归一化。
 
-`SxQaInput` 由星级与产能标签拼出 `skill_tag`（`营装维服评价星级: X; 劳效: XX型; 销售能力: XX`），其中 `XX` 由产能标签按 `[:2]` / `[2:]` 切出，例如 `低产高销` → `劳效: 低产型; 销售能力: 高销`，与 sx01 评价准则中的「劳效」「销售能力」两项一一对应；系统提示词要求模型返回 `{"performance_review_comments": "..."}`，评语列就是该字段的**纯文本**，不是三段式 JSON。`SxQaOutput.parse` 沿用原项目的宽松 JSON 解析口径（剥 `<think>`、剥 ```json 代码块、中文引号归一、值内多余引号清洗），解析失败降级为空串而不是抛异常，保证写出结构完整的行。空值归一化仍复用 `contract/columns.py::normalize_null`，pandas 默认 NA 解析同样关闭，输出不会出现 `nan`。
+`SxQaInput` 由星级与产能标签拼出 `skill_tag`（`营装维服评价星级: X; 劳效: XX型; 销售能力: XX`），其中 `XX` 由产能标签按 `[:2]` / `[2:]` 切出，例如 `低产高销` → `劳效: 低产型; 销售能力: 高销`，与 sx01 评价准则中的「劳效」「销售能力」两项一一对应；系统提示词要求模型返回 `{"performance_review_comments": "..."}`，评语列就是该字段的**纯文本**，不是三段式 JSON。`SxQaOutput.parse` 沿用原项目的宽松 JSON 解析口径（剥 `<think>`、剥 ```json 代码块、中文引号归一、值内多余引号清洗），解析失败降级为空串而不是抛异常，保证写出结构完整的行。空值归一化仍复用平台公共 `contract/normalize.py::normalize_null`，pandas 默认 NA 解析同样关闭，输出不会出现 `nan`。
 
 `io_samples/suixiao/` 下两份 4 列样例共 10 行：**输入字段形态取自真实 `F0927720261201000000.AVL` 的 `head -10`，输出评语为按 sx01 准则离线构造的对照文本，非生产全量取值**；文件名与 `--check --profile suixiao` 打印的当月示例一致。`tests/test_suixiao_profile.py` 逐行核验样例的取值集合、逐行透传关系、`skill_tag` 拼装，并用注入的假模型客户端把样例喂进流水线跑通「AVL 输入 → WA0315 明细」全链路。
 
@@ -242,26 +245,26 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 直销日度业务线是**第三套数据契约**，与 20 列、随销 4 列都不通用，由 `AC_PROFILE=zhixiao` 切换：
 
-输入 `F09276{YYYYMMDD}000000.AVL`、输出 `WA0314{YYYYMMDD}000000.csv`，均为 Tab 分隔、无表头、UTF-8；时间戳按**日**生成（与 daily 共用同一规则），不像 suixiao 固定当月 01 日。**输入 3 列**：工号 / 员工产能 `cn_type` / 员工画像 `wt_type`；**输出 4 列** = 工号 / 员工产能 / 员工画像 / 评语（下游按位置解析，顺序唯一定义在 `profiles/zhixiao/contract.py::ZX_OUTPUT_FIELDS`）。`ZxQaInput` 保留 `*extra` 只为兼容原项目 `QaInput(*row[1:])` 写法，真实文件没有第 4 列。
+输入 `F09276{YYYYMMDD}000000.AVL`、输出 `WA0314{YYYYMMDD}000000.csv`，均为 Tab 分隔、无表头、UTF-8；时间戳按**日**生成（与 frontline 共用平台层 `profiles.day_based_inner_time_str`），不像 suixiao 固定当月 01 日。**输入 3 列**：工号 / 员工产能 `cn_type` / 员工画像 `wt_type`；**输出 4 列** = 工号 / 员工产能 / 员工画像 / 评语（下游按位置解析，顺序唯一定义在 `profiles/zhixiao/contract.py::ZX_OUTPUT_FIELDS`）。`ZxQaInput` 保留 `*extra` 只为兼容原项目 `QaInput(*row[1:])` 写法，真实文件没有第 4 列。
 
 真实 AVL 的字段取值（已核对 `head -10 F0927620261223000000.AVL`）：工号为短标识串，如 `c52xy01b`、`aa2adabQ`；员工产能为 `高产能人员` / `低产能人员`；员工画像为 `强外拓型` / `波动型` / `潜力型` / `边缘型`。注意真实值带「人员」「型」后缀，与 zx01 系统提示词准则里「员工产能分高中低三档」「强外拓型人员」等表述**不是同一字符串**；契约只做原样透传，不做映射或裁剪，用户提示词渲染出的就是 `员工产能: 高产能人员` 这类原文。
 
 zx01 系统提示词给出两端口径：**员工产能**分高 / 中 / 低三档；**员工画像**四类——强外拓型（连续两月围栏内产能 ≥5）、潜力型（上月 <5、本月 ≥5）、波动型（上月 ≥5、本月 <5）、边缘型（连续两月为 0）。用户提示词模板把 `$cn_type` / `$wt_type` 渲染成「员工产能 / 员工画像」两行，模型返回 `{"performance_review_comments": "..."}`，评语列即该字段的**纯文本**。
 
-与 suixiao 一样，`ZxQaOutput.parse` 复用 `profiles/suixiao/contract.py::extract_comment_payload`（两个原仓库的 `tools/utils.py` 完全相同，宽松解析口径一致），解析失败降级为空串；空值归一化复用 `contract/columns.py::normalize_null`，pandas 默认 NA 解析关闭，输出不会出现 `nan`。
+与 suixiao 一样，`ZxQaOutput.parse` 复用 `profiles/suixiao/contract.py::extract_comment_payload`（两个原仓库的 `tools/utils.py` 完全相同，宽松解析口径一致），解析失败降级为空串；空值归一化复用平台公共 `contract/normalize.py::normalize_null`，pandas 默认 NA 解析关闭，输出不会出现 `nan`。
 
 `io_samples/zhixiao/` 下两份样例共 10 行：**输入 3 列字段形态取自真实 `F0927620261223000000.AVL` 的 `head -10`，输出 4 列评语为按 zx01 准则离线构造的对照文本，非生产全量取值**。按日命名的 `--check --profile zhixiao` 打印的是运行当天日期，样例文件名取图中日期、不随当天浮动，两者不要求恒等。`tests/test_zhixiao_profile.py` 核验样例取值集合、逐行透传关系与流水线全链路消费。
 
 ## 7. 核心机制
 
-- **静态提示词注册**：`prompts/__init__.py` 导入 `ai01` / `ai02` 即完成注册，无 `pkgutil` 扫描、无按文件路径 `exec_module`；`PromptPackage` 显式持有类型、模板与类。`RatingRules` 驱动评级代码并填入系统提示词中的阈值数字，其余文案冻结不动；新增一类人员只需复制 `ai01/`、给出新阈值并加一行 import。
+- **静态提示词注册**：平台 `prompts/` 只提供 `PromptPackage` / `PromptRegistry` 抽象，不持有业务注册实例；`profiles/frontline/prompts.py` 静态构造 ai01 / ai02 并注册到本业务线私有的注册中心，无 `pkgutil` 扫描、无按文件路径 `exec_module`。`RatingRules` 驱动评级代码并填入系统提示词中的阈值数字，其余文案冻结不动；新增一类人员只需在业务线内给出新阈值并注册。
 - **配置贯通**：`cli.main()` 校验后显式下传 `Settings`；`transport_config()` 生成任务字典；`make_model_api(config)` 由运行时配置构造批次级 `ModelClient`，复用一个 `aiohttp` 会话并按 `AC_MODEL_MAX_RETRIES` 退避重试，结构异常降级为空串、重试耗尽记 ERROR 后降级。
 - **原子写与行数校验**：输入用 `atomic_io.atomic_download` 先写 `.part` 再 `os.replace`；输出用 `atomic_text_write` 先写 `WA0285....csv.part`，校验「应处理行数 == 实际写出行数」后替换；异常删除 `.part` 并上抛，`sftp_put` 拒绝回传缺失或空结果。
 - **失败可观测**：任务异常由调度器转 `BatchFailedError`，`schedule_at` 记录后上抛，CLI 返回 3 并打印 traceback；容器 `--restart unless-stopped` 负责拉起。
 - **双重互斥与超期兜底**：进程内 `asyncio.Lock` 防同进程重叠；`runtime/lock.py` 的 `fcntl` 锁防跨进程/跨容器并发（锁文件 `output/.batch.lock`）。`asyncio.wait_for` 上限 = 等待触发 + `AC_INTERVAL_SECONDS × AC_RETRY_TIMES` + 余量，并保证不侵占下一次唤起。
 - **网络超时**：`clients/sftp_client.py` 为连接、banner、认证与信道设置超时，避免同步调用挂起吃满整段超期预算；同步调用仍走 `asyncio.to_thread`。
 - **保留期清理**：`runtime/retention.py` 按文件名内 8 位日期（不依赖 mtime）判断过期，正则由命名契约动态生成；`.part/.tmp` 残留默认只清理超过 1 小时的，避免误删活跃半成品；`AC_RETENTION_DRY_RUN=true` 只列清单。启动前、常驻每次批次结束后各自动执行一次。
-- **降级与容错**：`QaOutputBase.parse` 对空或结构不符的模型结果仍产出合法三段 JSON（内容为空串）；`get_pre_comment` 评级解析异常时降级为空串。
+- **降级与容错**：frontline 的 `QaOutputBase.parse` 对空或结构不符的模型结果仍产出合法三段 JSON（内容为空串）；`get_pre_comment` 评级解析异常时降级为空串；另两条业务线的评语解析失败降级为空串。
 
 ---
 
@@ -288,8 +291,8 @@ python -m unittest discover -s tests -v
 
 - **时区敏感**：文件名日期、触发时间、等待秒数都基于 `datetime.now()`；容器固定 `TZ=Asia/Shanghai`，裸机运行务必保持一致。
 - **平台与并发基线**：跨进程互斥依赖 `fcntl`（`runtime/lock.py`）；非 Linux/glibc 平台 `fcntl` 导入失败时 `acquire()` 返回 `None`，跨进程锁退化为无锁，进程内 `asyncio.Lock` 仍防同进程重叠；容器镜像固定 `python:3.12-slim`，包要求 `requires-python >= 3.11`（`string.Template.get_identifiers`）。
-- **版本基线**：当前版本 `0.6.0`（`pyproject.toml` 的 `version` 与 `ai_comment/__init__.py` 的 `__version__`）；版本变更与整改历史不另设文件，以本 README 与 `tests/` 断言为准。
-- **输出无表头**：下游按 20 列定长位置解析，字段顺序不可调整；契约常量的顺序由 `test_contracts.py` 严格断言。
+- **版本基线**：当前版本 `0.7.0`（`pyproject.toml` 的 `version` 与 `ai_comment/__init__.py` 的 `__version__`）；版本变更与整改历史不另设文件，以本 README 与 `tests/` 断言为准。
+- **输出无表头**：下游按 20 列定长位置解析，字段顺序不可调整；frontline 契约常量的顺序由 `test_frontline_contract.py` 严格断言。
 - **异常策略**：批次失败会以退出码 3 与 traceback 暴露；如需告警，可在 `run.sh` 或容器编排层监听非零退出与 `RestartCount`。
 - **依赖上界**：`requirements.txt` 固定主版本上界，避免构建时拉到跨大版本依赖；升级需先跑离线回归。
 - **镜像责任人**：仓库提供 `Dockerfile` 但不含可直接 `docker load` 的镜像包，须按 `how_to_run.txt` 第 5 节自行构建或由部署环境提供，责任人为部署方。
@@ -298,16 +301,16 @@ python -m unittest discover -s tests -v
 
 ## 10. 参考材料
 
-- 评级阈值与提示词渲染：`ai_comment/prompts/ai01/prompt.py`、`ai02/prompt.py`、`prompts/base.py`、`prompts/text.py`。
-- 输入输出对照样例：`io_samples/F0921920251221000000.csv`、`io_samples/WA028520251221000000.csv`。
+- 平台提示词抽象：`ai_comment/prompts/base.py`、`registry.py`；公共空值口径：`ai_comment/contract/normalize.py`。
+- frontline 业务线契约与预设：`ai_comment/profiles/frontline/`、`io_samples/frontline/`。
 - 随销业务线契约与预设：`ai_comment/profiles/suixiao/`、`io_samples/suixiao/`。
 - 直销业务线契约与预设：`ai_comment/profiles/zhixiao/`、`io_samples/zhixiao/`。
 
 ## 11. 随销业务线融合说明（0.5.0）
 
-`ai_comment_suixiao` 的业务逻辑完整但未工程化：硬编码配置与凭据、`sys.path` hack、按路径动态导入提示词、逐条新建模型会话、任务异常被装饰器吞掉、调度器 `create_task` 不等待、无锁无清理、输出先写表头再删。两侧业务差异集中在**命名契约、数据契约、提示词、调度与默认配置**五处，因此没有把它的目录结构搬进来，而是以并列业务线 `suixiao` 接入：差异放进 `ai_comment/profiles/`，`daily` 与 `suixiao` 共用 `config / clients / pipeline / runtime / cli` 全部工程化能力。
+`ai_comment_suixiao` 的业务逻辑完整但未工程化：硬编码配置与凭据、`sys.path` hack、按路径动态导入提示词、逐条新建模型会话、任务异常被装饰器吞掉、调度器 `create_task` 不等待、无锁无清理、输出先写表头再删。两侧业务差异集中在**命名契约、数据契约、提示词、调度与默认配置**五处，因此没有把它的目录结构搬进来，而是以并列业务线 `suixiao` 接入：差异放进 `ai_comment/profiles/suixiao/`，与当时的 `daily`（现 `frontline`）共用 `config / clients / pipeline / runtime / cli` 全部工程化能力。
 
-**daily 业务线的代码路径、默认行为与 73 项既有断言保持零改动**；0.5.0 新增 29 项、按真实 AVL 修订样例后增至 33 项，当时共 106 项（0.6.0 融入 zhixiao 后共 136 项）。
+**原 daily（现 frontline）业务线的代码路径、默认行为与 73 项既有断言保持零改动**；0.5.0 新增 29 项、按真实 AVL 修订样例后增至 33 项，当时共 106 项（0.6.0 融入 zhixiao 后共 136 项）。
 
 | 原 `ai_comment_suixiao` | 融合后 |
 | --- | --- |
@@ -327,7 +330,7 @@ python -m unittest discover -s tests -v
 
 **凭据风险提醒**：原 `ai_comment_suixiao/config.py` 以明文提交了 SFTP 密码、模型 API Key 与 MySQL 口令。融合产物不包含任何真实取值（模板只有占位符），但旧仓库的历史提交仍可读取，建议尽快轮换上述凭据并清理旧仓库历史。
 
-**验收口径**：`python -m unittest discover -s tests -v` 136 项全离线通过；`python -m ai_comment --check` 与 `--check --profile suixiao` 分别打印 daily / suixiao 的调度、批次、目录与示例文件名；`tests/test_suixiao_profile.py` 用假模型客户端跑通「`F09277....AVL` → `WA0315....csv`」4 列全链路。
+**验收口径**：`python -m unittest discover -s tests -v` 136 项全离线通过；`python -m ai_comment --check` 与 `--check --profile suixiao` 分别打印 frontline / suixiao 的调度、批次、目录与示例文件名；`tests/test_suixiao_profile.py` 用假模型客户端跑通「`F09277....AVL` → `WA0315....csv`」4 列全链路。
 
 ## 12. 直销业务线融合说明（0.6.0）
 
@@ -340,11 +343,38 @@ python -m unittest discover -s tests -v
 | `prompts/zx01/prompt.py` | 文案原样迁入 `profiles/zhixiao/text.py`；`PromptPackage` 静态注册到独立 `PromptRegistry`，不再 pkgutil 扫描 / `abs_import` |
 | `prompts/base_template/base_qa_io.py` | `profiles/zhixiao/contract.py`（`ZxQaInput` / `ZxQaOutput`、输入 3 列 / 输出 4 列顺序常量） |
 | `tools/utils.py::json_output_format` | 两个原仓库此文件完全相同，故复用 `profiles/suixiao/contract.py::extract_comment_payload` |
-| `tasks/zhixiao.py` 的按日时间戳与写出流程 | `Settings.file_inner_time_str`（与 daily 共用）+ `pipeline/generate.py`（原子写、行数校验、空值归一化） |
+| `tasks/zhixiao.py` 的按日时间戳与写出流程 | `profiles.day_based_inner_time_str`（与 frontline 共用）+ `pipeline/generate.py`（原子写、行数校验、空值归一化） |
 | `main.py` / `spec_run_once.py` / `tasks/sftp_service.py` / `tools/scheduler.py` / `tools/model_conn.py` | 分别由 `cli`、`pipeline/fetch.py` + `upload.py`、`runtime/scheduler.py` + `lock.py`、`clients/model_client.py` 承接 |
 
 **未迁移**（与 suixiao 同口径）：`mysql_config`、`tools/xlsx2csv.py`、`tools/de_phone.py`、`test.py`、`.idea/`，以及 `tools/_template.py`（改用标准库 `string.Template`）。
 
 **凭据风险提醒**：原 `ai_comment_zhixiao/config.py` 同样以明文提交了 SFTP 密码、模型 API Key 与 MySQL 口令，且 `MODEL_KEY` 与 suixiao 仓库中的不同。融合产物不含任何真实取值，但旧仓库历史仍可读取，建议与 suixiao 一并轮换凭据、清理历史。
 
-**验收口径**：`python -m unittest discover -s tests -v` 136 项全离线通过；`--check --profile zhixiao` 打印每日 17:00 调度、F09276.AVL → WA0314.csv 示例文件名；`tests/test_zhixiao_profile.py`（30 项）用假模型客户端跑通「`F09276...AVL`（3 列） → `WA0314...csv`（4 列）」全链路，并核验样例取值集合、逐行透传与 `.AVL` 产物清理。既有 daily / suixiao 断言仅同步了一处注册表数量断言（两条 → 三条），业务行为零改动。
+**验收口径**：`python -m unittest discover -s tests -v` 136 项全离线通过；`--check --profile zhixiao` 打印每日 17:00 调度、F09276.AVL → WA0314.csv 示例文件名；`tests/test_zhixiao_profile.py`（30 项）用假模型客户端跑通「`F09276...AVL`（3 列） → `WA0314...csv`（4 列）」全链路，并核验样例取值集合、逐行透传与 `.AVL` 产物清理。既有 frontline / suixiao 断言仅同步了一处注册表数量断言（两条 → 三条），业务行为零改动。
+
+## 13. 结构重构说明（0.7.0）
+
+原结构里 `daily` 的 20 列契约、ai01/ai02 提示词、三段式渲染和默认配置散落在平台层
+（`contract/`、`prompts/`、`Settings` 字段默认值），而 `suixiao` / `zhixiao` 全在
+`profiles/<name>/` 下，看起来像「一条主线 + 两条附属业务线」。本轮把三者拉平：
+
+| 重构前 | 重构后 |
+| --- | --- |
+| 业务线名 `daily` | `frontline`（对应原仓库 ai_comment / ai_comment_frontline） |
+| `contract/columns.py`（20 列）、`contract/render.py`（三段式） | `profiles/frontline/columns.py`、`render.py` |
+| `prompts/text.py`、`prompts/ai01/`、`prompts/ai02/` | `profiles/frontline/text.py`、`prompts.py` |
+| `prompts/base.py` 同时放公共抽象与 frontline 评级逻辑 | 平台 `prompts/base.py` 只留 `PromptPackage`；`RatingRules` / `QaInputBase` 迁到 `profiles/frontline/base.py` |
+| 全局 `prompts.prompt_registry` 单例 | 平台 `prompts/registry.py` 只留 `PromptRegistry` 类；每条业务线各自构造并注册 |
+| `Settings` 字段默认值 = daily 业务全套默认 | 字段改为平台中性兜底；三条业务线各自用 `SETTING_DEFAULTS` 给全业务差异 |
+| `Settings.file_inner_time_str` 静态方法 | `profiles.day_based_inner_time_str` 公共工具，frontline / zhixiao 共用 |
+| `io_samples/` 根目录放 daily 样例 | 下沉到 `io_samples/frontline/`，与另两条业务线平级 |
+| `tests/test_contracts.py` / `test_render.py` / `test_prompts.py` | `test_frontline_contract.py` / `test_frontline_render.py` / `test_frontline_prompts.py` |
+| `cli.run_daily` / `_DAILY_LOCK` / `DAILY_CYCLE_SECONDS` | `cli.run_scheduled` / `_SCHEDULE_LOCK` / `SCHEDULE_CYCLE_SECONDS`（常驻调度不限于按日业务） |
+
+`get_profile()` 现在对三条业务线走完全相同的 `build_profile()` 分发路径，平台各层
+不含任何业务线专属契约、提示词文案或注册实例；顶层包名 `ai_comment` 保留为平台/工程名，
+`python -m ai_comment`、`run.sh`、镜像与依赖入口均不变。
+
+行为不变项：frontline 的调度 17:55、F09219 → WA0285 命名、20 列契约、ai01/ai02 阈值、
+系统提示词与用户模板哈希、三段式 JSON、空值归一化与退出码；suixiao / zhixiao 的既有预设与
+样例也零改动。**136 项离线回归全绿**（仅同步了构造路径与命名断言），依赖与镜像不变。

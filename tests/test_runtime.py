@@ -106,7 +106,7 @@ class AtomicIoTest(unittest.TestCase):
             self.assertFalse(Path(str(target) + ".part").exists())
 
 
-class DailyLifecycleTest(unittest.TestCase):
+class ScheduledLifecycleTest(unittest.TestCase):
     def test_cycle_cleans_up_and_releases_lock(self):
         calls = []
 
@@ -114,28 +114,31 @@ class DailyLifecycleTest(unittest.TestCase):
             calls.append("run")
 
         with tempfile.TemporaryDirectory() as tmp:
-            settings = Settings(local_output_dir=Path(tmp) / "output")
+            settings = Settings.from_env({"AC_LOCAL_OUTPUT_DIR": str(Path(tmp) / "output")})
             with patch.object(cli, "schedule_at", lambda **kwargs: (lambda func: func)), \
                  patch.object(cli.SequentialTaskScheduler, "run", fake_run), \
                  patch.object(cli, "cleanup", lambda s: calls.append(("cleanup", s))), \
                  patch.object(cli.file_lock, "acquire", lambda p: 42), \
                  patch.object(cli.file_lock, "release", lambda fd: calls.append(("release", fd))):
-                asyncio.run(cli.run_daily(settings))
+                asyncio.run(cli.run_scheduled(settings))
         self.assertIn("run", calls)
         self.assertIn(("cleanup", settings), calls)
         self.assertIn(("release", 42), calls)
 
-    def test_daily_budget_leaves_gap_before_next_wakeup(self):
-        self.assertEqual(cli.DAILY_CYCLE_SECONDS, 86400)
+    def test_budget_leaves_gap_before_next_wakeup(self):
+        self.assertEqual(cli.SCHEDULE_CYCLE_SECONDS, 86400)
         budget = 300 + 600 * 120
-        self.assertLess(budget + cli.FINISH_MARGIN_SECONDS, cli.DAILY_CYCLE_SECONDS)
+        self.assertLess(budget + cli.FINISH_MARGIN_SECONDS, cli.SCHEDULE_CYCLE_SECONDS)
 
     def test_retention_protects_fresh_part(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "output"
             out.mkdir()
             (out / "WA028520251221000000.csv.part").write_text("active", encoding="utf-8")
-            settings = Settings(local_output_dir=out, retention_dry_run=False)
+            settings = Settings.from_env({
+                "AC_LOCAL_OUTPUT_DIR": str(out),
+                "AC_RETENTION_DRY_RUN": "false",
+            })
             result = cleanup(settings)
             self.assertEqual(result["removed"], [])
             self.assertTrue((out / "WA028520251221000000.csv.part").exists())

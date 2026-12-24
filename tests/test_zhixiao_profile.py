@@ -46,7 +46,7 @@ async def _fake_batch(model_api, sys_contents, user_contents):
 
 class ProfileSelectionTest(unittest.TestCase):
     def test_three_profiles_registered(self):
-        self.assertEqual(PROFILE_NAMES, ("daily", "suixiao", "zhixiao"))
+        self.assertEqual(PROFILE_NAMES, ("frontline", "suixiao", "zhixiao"))
         self.assertIs(get_profile("zhixiao"), get_profile("zhixiao"))
         self.assertEqual(get_profile("zhixiao").name, "zhixiao")
         with self.assertRaises(ValueError):
@@ -106,7 +106,7 @@ class ZhixiaoNamingTest(unittest.TestCase):
     def setUp(self):
         self.s = Settings.from_env({"AC_PROFILE": "zhixiao"})
 
-    def test_daily_filenames(self):
+    def test_day_based_filenames(self):
         self.assertEqual(self.s.inner_time_str(TRIGGER), "20251221000000")
         self.assertEqual(self.s.inner_time_str(datetime(2025, 12, 2)), "20251202000000")
         self.assertEqual(self.s.input_filename(TRIGGER), "F0927620251221000000.AVL")
@@ -133,7 +133,7 @@ class ZhixiaoPromptTest(unittest.TestCase):
                          ["zx01"])
         self.assertIsNone(get_profile("zhixiao").prompt_registry.get("1"))
         self.assertIsNone(get_profile("zhixiao").prompt_registry.get("sx01"))
-        self.assertIsNone(get_profile("daily").prompt_registry.get("zx01"))
+        self.assertIsNone(get_profile("frontline").prompt_registry.get("zx01"))
         self.assertIsNone(get_profile("suixiao").prompt_registry.get("zx01"))
 
     def test_no_dynamic_short_module(self):

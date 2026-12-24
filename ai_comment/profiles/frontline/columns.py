@@ -1,14 +1,15 @@
-"""跨层传递的数据契约常量。
+"""frontline 业务线的 20 列数据契约常量。
 
 输入 / 输出均为 Tab 分隔、无表头、固定 20 列的 TSV；
 下游按列位置解析，字段顺序不可随意调整。
+公共空值口径见 ``ai_comment/contract/normalize.py``。
 """
 
 from __future__ import annotations
 
 import json
 
-# 输入列（与 prompts/base.py 的 QaInputBase 参数顺序一致）
+# 输入列（与 base.QaInputBase 的构造参数顺序一致）
 INPUT_COLUMNS: tuple = (
     "数据日期", "地市编码", "地市名称", "区县编码", "区县名称",
     "厅店编码", "厅店名称", "工号",
@@ -23,7 +24,7 @@ INPUT_COLUMNS: tuple = (
 # 输出列：与输入同为 20 列，仅「评语」列内容被替换为结构化 JSON 字符串
 OUTPUT_COLUMNS: tuple = INPUT_COLUMNS
 
-# 输出列顺序的唯一事实源：QaOutputBase.__str__ 直接遍历本常量
+# 输出列顺序的唯一事实源：render.QaOutputBase.__str__ 直接遍历本常量
 OUTPUT_FIELDS: tuple = (
     "op_time", "city_id", "city_name", "county_id", "county_name",
     "channel_id", "channel_name", "recopid",
@@ -31,15 +32,6 @@ OUTPUT_FIELDS: tuple = (
     "day_cd", "day_cd_pm", "day_yy", "day_yy_pm",
     "day_slsc", "day_slsc_pm", "comment", "position",
 )
-
-NULL_TOKENS: tuple = ("\\N", "NULL", "null")
-
-
-def normalize_null(value: str) -> str:
-    """空值记号归一化为 ""；其余原样返回。生产读取层对每一列调用本函数。"""
-    if value is None or value in NULL_TOKENS:
-        return ""
-    return value
 
 
 def parse_comment(text: str) -> dict:

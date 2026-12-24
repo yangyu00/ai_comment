@@ -14,7 +14,7 @@ import os
 import pandas as pd
 
 from ai_comment.clients.model_client import async_llm_batch_queries, make_model_api
-from ai_comment.contract.columns import normalize_null
+from ai_comment.contract.normalize import normalize_null
 from .atomic_io import atomic_text_write
 
 logger = logging.getLogger(__name__)

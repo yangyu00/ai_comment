@@ -20,12 +20,12 @@ class RetentionTest(unittest.TestCase):
         self.output = self.root / "output"
         self.inbox.mkdir()
         self.output.mkdir()
-        self.settings = Settings(
-            local_input_dir=self.inbox,
-            local_output_dir=self.output,
-            retention_days=30,
-            retention_dry_run=True,
-        )
+        self.settings = Settings.from_env({
+            "AC_LOCAL_INPUT_DIR": str(self.inbox),
+            "AC_LOCAL_OUTPUT_DIR": str(self.output),
+            "AC_RETENTION_DAYS": "30",
+            "AC_RETENTION_DRY_RUN": "true",
+        })
         self.now = datetime(2025, 12, 23)
 
     def tearDown(self):
