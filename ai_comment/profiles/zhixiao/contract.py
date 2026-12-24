@@ -10,21 +10,19 @@
 提示词准则里的「高 / 中 / 低三档」「强外拓型人员」等表述不是同一字符串，
 本契约只做原样透传，不做映射或裁剪。
 
-宽松 JSON 解析与 suixiao 共用平台 ``ai_comment/contract/comment_payload.py``；
-解析失败降级为空串而不是抛异常，空评语比例超标由流水线判失败。构造参数
+输出行的解析与渲染复用平台 ``contract/text_comment_output.py``，与 suixiao
+无横向依赖；解析失败降级为空串，空评语比例超标由流水线判失败。构造参数
 严格对应 3 列契约，上游多给一列会直接抛 TypeError，不再静默吞掉契约漂移。
 """
 
 from __future__ import annotations
 
-from ai_comment.contract.comment_payload import extract_comment_payload
+from ai_comment.contract.text_comment_output import COMMENT_KEY, TextCommentOutput
 
 # 输入列位置（与 ZxQaInput 的构造参数顺序一致）
 ZX_INPUT_FIELDS: tuple = ("employee_id", "cn_type", "wt_type")
-# 输出列顺序的唯一事实源：ZxQaOutput.__str__ 直接遍历本常量
+# 输出列顺序的唯一事实源：ZxQaOutput.output_fields / __str__ 直接遍历本常量
 ZX_OUTPUT_FIELDS: tuple = ("employee_id", "cn_type", "wt_type", "comment")
-
-COMMENT_KEY = "performance_review_comments"
 
 
 class ZxQaInput:
@@ -36,24 +34,8 @@ class ZxQaInput:
         self.wt_type = wt_type
 
 
-class ZxQaOutput:
+class ZxQaOutput(TextCommentOutput):
     """输出行：透传工号 / 员工产能 / 员工画像，只替换评语列。"""
 
-    def __init__(self, qa_input: ZxQaInput):
-        for name in ZX_INPUT_FIELDS:
-            setattr(self, name, getattr(qa_input, name, ""))
-        self.comment = ""
-        self._has_content = False
-
-    def parse(self, llm_result: str) -> None:
-        payload = extract_comment_payload(llm_result)
-        value = payload.get(COMMENT_KEY, "") if isinstance(payload, dict) else ""
-        self.comment = "" if value is None else str(value)
-        self._has_content = bool(self.comment.strip())
-
-    def is_empty(self) -> bool:
-        """评语是否为空（供流水线统计降级率）。"""
-        return not self._has_content
-
-    def __str__(self):
-        return "\t".join(str(getattr(self, name, "")) for name in ZX_OUTPUT_FIELDS)
+    passthrough_fields = ZX_INPUT_FIELDS
+    output_fields = ZX_OUTPUT_FIELDS

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ai_comment 部署侧运行器
-# 运行时五件套全部落在 DOCKER_ARGS 公共段：后台 / 前台 / 一次性任务均生效。
+# 运行时公共段全部落在 DOCKER_ARGS：后台 / 前台 / 一次性任务均生效。
 set -euo pipefail
 
 IMAGE="${IMAGE:-ai_comment:runtime-selfcontained}"
@@ -35,14 +35,10 @@ if [[ "$DETACH" != "0" && "$DETACH" != "1" ]]; then
     exit 2
 fi
 
-# 全局选项（命令行 > .env > 默认）：--port / --seccomp 必须写在模式之前
-CLI_PORT=""
+# 全局选项（--seccomp 必须写在模式之前）
 CLI_SECCOMP=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --port)
-            [[ $# -ge 2 ]] || { echo "错误: --port 需要端口值" >&2; exit 2; }
-            CLI_PORT="$2"; shift 2 ;;
         --seccomp)
             [[ $# -ge 2 ]] || { echo "错误: --seccomp 需要 unconfined / 0 / profile 路径" >&2; exit 2; }
             CLI_SECCOMP="$2"; shift 2 ;;
@@ -50,17 +46,6 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ -n "$CLI_SECCOMP" ]] && SECCOMP_OPT="$CLI_SECCOMP"
-
-# 端口口径：项目无 HTTP 监听端口，默认不产生 -p；显式指定时宿主侧与容器侧用同一解析值
-ENV_PORT=""
-if [[ -f "${PROJECT_ROOT}/.env" ]]; then
-    ENV_PORT="$(sed -n 's/^[[:space:]]*AC_HOST_PORT[[:space:]]*=[[:space:]]*\([^#[:space:]]*\).*/\1/p' "${PROJECT_ROOT}/.env" | tail -n 1)"
-fi
-PORT_VALUE="${CLI_PORT:-${HOST_PORT:-${ENV_PORT:-}}}"
-if [[ -n "$PORT_VALUE" ]] && ! [[ "$PORT_VALUE" =~ ^[0-9]+$ ]]; then
-    echo "错误: 端口解析值必须是数字，当前值 '$PORT_VALUE'" >&2
-    exit 2
-fi
 
 archive_logs() {
     mkdir -p "$(dirname -- "$LOG_FILE")" 2>/dev/null || {
@@ -106,14 +91,14 @@ prepare_name() {
 
 usage() {
     cat <<'EOF'
-用法: ./run.sh [--port N] [--seccomp unconfined|0|<profile.json>] [模式] [参数...]
+用法: ./run.sh [--seccomp unconfined|0|<profile.json>] [模式] [参数...]
 
-模式（详见 how_to_run.txt 第 3/4/8 节）:
+模式（详见 how_to_run.txt 第 3/4/7 节）:
   schedule/all        默认：后台启动常驻调度，同时运行全部启用业务线（AC_PROFILES）
   once YYYY-MM-DD     立即跑一次流水线（独立容器；必带 --profile；可加 --spec 1|2|3）
   check               python3 -m ai_comment --check 离线自检（独立容器，可透传 --profile）
   cli <参数...>        透传参数给 python3 -m ai_comment（独立容器）
-  exec <命令...>       透传任意命令覆盖 CMD（独立容器；scratch 归档无 /bin/sh）
+  exec <命令...>       透传任意命令覆盖 CMD（独立容器）
   cleanup             python3 -m ai_comment --cleanup-only 保留期清理（独立容器）
   test                python3 -m unittest discover -s tests -v 离线回归（独立容器）
   shell               进入 /bin/sh（独立容器；仅标准 Dockerfile 镜像有 shell）
@@ -122,8 +107,6 @@ usage() {
   help                显示本帮助
 
 全局选项:
-  --port N            端口映射（命令行 > .env 的 AC_HOST_PORT > HOST_PORT > 默认空）
-                      本服务无 HTTP 监听端口，默认不产生 -p；指定时 -p N:N
   --seccomp <值>      unconfined（默认）/ 0（不传 --security-opt）/ 自定义 profile 路径
 
 环境变量:
@@ -134,7 +117,6 @@ usage() {
   DETACH=0                      前台运行（--rm -i [-t]，退出即清理）
   SECCOMP_OPT=unconfined        seccomp 设置，0 关闭 / 其它值换自定义 profile
   TZ=Asia/Shanghai              注入 -e TZ（调度与文件名日期按本地时间）
-  HOST_PORT=...                 端口映射值（仅次命令行与 .env 的 AC_HOST_PORT）
   STARTUP_CHECK_SECONDS=3       后台启动后的秒退检测等待秒数，0 = 关闭
   AC_RUN_LOG=...                日志归档路径，默认 <项目根>/output/run.log（挂载卷内）
   RUN_LOG_MAX_BYTES=20971520    归档日志上限，超过后只保留最近一半
@@ -147,11 +129,13 @@ usage() {
 后台模式不使用 --rm：启动失败时容器与日志都保留，排查用 ./run.sh logs 或
 less output/run.log；排查完 ./run.sh stop，下次 ./run.sh 会归档旧日志再重建。
 
+本服务无 HTTP 监听端口：不写 EXPOSE、不产生 -p、Healthcheck 用离线 --check。
+
 示例:
   ./run.sh                                  # 默认 schedule，后台常驻
-  ./run.sh --port 18080 schedule            # 显式端口映射（仅作端口预留）
   DETACH=0 ./run.sh schedule                # 前台复现启动错误
   ./run.sh once 2025-12-21 --profile frontline --spec 2
+  ./run.sh once 2025-12-21 --profile=suixiao --spec 2
   ./run.sh check --profile suixiao
   ./run.sh exec python3 -c 'import os;print(os.getuid(),os.getgid())'
   ./run.sh test
@@ -175,7 +159,12 @@ case "$MODE" in
         fi
         CMD=(python3 -m ai_comment --once "$1"); shift
         if [[ $# -gt 0 ]]; then CMD+=("$@"); fi
-        if [[ " $* " != *" --profile "* ]]; then
+        # 同时支持 argparse 的 --profile NAME 与 --profile=NAME
+        HAS_PROFILE=0
+        for arg in "$@"; do
+            case "$arg" in --profile|--profile=*) HAS_PROFILE=1 ;; esac
+        done
+        if [[ "$HAS_PROFILE" == "0" ]]; then
             echo "错误: once 模式必须用 --profile 指定业务线（frontline / suixiao / zhixiao）" >&2
             exit 2
         fi
@@ -223,7 +212,7 @@ case "$MODE" in
     *) prepare_name ;;
 esac
 
-# ---- 五件套落位：变量 -> DOCKER_ARGS 公共段（三种运行形态都生效）----
+# ---- 运行时公共段落位：变量 -> DOCKER_ARGS（三种运行形态都生效）----
 DOCKER_ARGS=(
     --name "$ACTIVE_CONTAINER_NAME"
     --user "${HOST_UID}:${HOST_GID}"
@@ -235,9 +224,6 @@ DOCKER_ARGS=(
 )
 if [[ "$SECCOMP_OPT" != "0" ]]; then
     DOCKER_ARGS+=(--security-opt "seccomp=${SECCOMP_OPT}")
-fi
-if [[ -n "$PORT_VALUE" ]]; then
-    DOCKER_ARGS+=(-p "${PORT_VALUE}:${PORT_VALUE}")
 fi
 
 if [[ "$DETACH" == "1" ]]; then
@@ -268,11 +254,6 @@ if [[ "$SECCOMP_OPT" == "0" ]]; then
     echo "seccomp : 未启用（SECCOMP_OPT=0，运行时参数，不进镜像 config）"
 else
     echo "seccomp : ${SECCOMP_OPT} （运行时参数，不进镜像 config）"
-fi
-if [[ -n "$PORT_VALUE" ]]; then
-    echo "端口 : -p ${PORT_VALUE}:${PORT_VALUE} （显式预留；进程无 HTTP 监听端口）"
-else
-    echo "端口 : 无映射（服务不监听 HTTP 端口；--port / AC_HOST_PORT 可显式预留）"
 fi
 echo "时区 : -e TZ=${TZ_VALUE}"
 echo "命令 : ${CMD[*]}"

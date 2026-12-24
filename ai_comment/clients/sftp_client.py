@@ -7,9 +7,14 @@
   由流水线立即上抛（CLI 归为退出码 2）；
 * ``RemoteNotReadyError``（IOError 子类）：远端输入尚未就绪或传输中断，
   由 ``pipeline/fetch.py`` 按 ``AC_INTERVAL_SECONDS`` 轮询重试。
+
+回传与本地原子写同口径：先 put 到带 PID 的 ``.part``，取消检查通过后才
+rename 成正式远端文件名，避免超时取消的残留线程留下半截文件被下游定长解析。
 """
 
 from __future__ import annotations
+
+import os
 
 CONNECT_TIMEOUT = 30
 BANNER_TIMEOUT = 30
@@ -69,9 +74,23 @@ def fetch(ssh, remote_path: str, part_path: str) -> None:
         sftp.close()
 
 
-def upload(ssh, local_path: str, remote_path: str) -> None:
+def upload(ssh, local_path: str, remote_path: str, cancel_check=None) -> bool:
+    """原子回传；返回是否真的落了正式文件名。
+
+    ``cancel_check`` 在 put 完成后、rename 之前再查一次：批次超期取消时，
+    to_thread 里已启动的同步 IO 无法中断，但至少不会把半成品 rename 成正式产物。
+    """
+    part = f"{remote_path}.{os.getpid()}.part"
     sftp = _open_sftp(ssh)
     try:
-        sftp.put(local_path, remote_path)
+        sftp.put(local_path, part)
+        if cancel_check is not None and cancel_check():
+            try:
+                sftp.remove(part)
+            except IOError:
+                pass  # 残留 .part 由保留期清理兜底，不冒充正式文件
+            return False
+        sftp.rename(part, remote_path)
     finally:
         sftp.close()
+    return True

@@ -1,8 +1,10 @@
 """提示词文本的唯一事实源（文案冻结）。
 
 ai01（营业员）与 ai02（单厅/多厅店总）共用同一份系统提示词与用户提示词模板；
-角色名词等文案固定不渲染，``render_sys_prompt`` 用 ``profiles/frontline/base.py`` 的 ``RatingRules`` 阈值表填入
-``SYS_PROMPT_TEMPLATE`` 的阈值数字与 ``${sales_rules}`` / ``${tc_rules}`` 两行等级规则。
+角色名词等文案固定不渲染。``render_sys_prompt`` 用 ``profiles/frontline/base.py`` 的
+``RatingRules`` **三张阈值表**填入 ``SYS_PROMPT_TEMPLATE``：销售 / 转型的阈值数字与
+等级规则、服务能力的三档规则，以及评级示例中的服务档位措辞。评级代码
+（``QaInputBase.get_pre_comment``）、系统提示词、示例文本三方因此同源，
 新增一类人员只需给出一组阈值。
 """
 
@@ -49,9 +51,7 @@ ${sales_rules}
 突出：排名前${tc_top}%（X≤${tc_top}）
 ${tc_rules}
 3.服务能力
-高效：排名前30%（X≤30）
-一般：排名30%-70%（30<X≤70）
-有待提升：排名后30%（X>70）
+${service_rules}
 
 ## 评语生成要求
 1. 结构要求
@@ -82,7 +82,7 @@ a.具体指标
   "service_rank": "前45%"
 }
 b.评级
-此员工根据评级标准，可定性为: 销售能力卓越，转型能力有待加强，服务稳定但服务效率有待提升
+此员工根据评级标准，可定性为: 销售能力卓越，转型能力有待加强，${service_example}
 
 输出评语：
 能力定位：销售主力，但增长模式依赖固有客流，转型能力未跟上。
@@ -120,12 +120,14 @@ $pre_comment
 
 
 def render_sys_prompt(rules) -> str:
-    """仅把阈值表中的数字填入模板；其余文案一字不动。"""
+    """把三张阈值表（含服务能力）填入模板；其余文案一字不动。"""
     sales = rules.sales_breaks
     tc = rules.tc_breaks
+    service = rules.service_breaks
     pct = lambda value: int(round(value * 100))
     sales_top, sales_good, sales_general = pct(sales[0][0]), pct(sales[1][0]), pct(sales[2][0])
     tc_top, tc_general = pct(tc[0][0]), pct(tc[1][0])
+    service_top, service_mid = pct(service[0][0]), pct(service[1][0])
     sales_rules = (
         f"一般：排名{sales_good}%-{sales_general}%（{sales_good}<X≤{sales_general}）\n"
         f"有待提升：排名后{100 - sales_general}%（X>{sales_general}）"
@@ -134,7 +136,15 @@ def render_sys_prompt(rules) -> str:
         f"一般：排名{tc_top}%-{tc_general}%（{tc_top}<X≤{tc_general}）\n"
         f"较弱：排名后{100 - tc_general}%（X>{tc_general}）"
     )
+    # 服务三档的阈值与档位措辞全部来自 service_breaks，与评级代码同源
+    service_rules = (
+        f"{service[0][1]}：排名前{service_top}%（X≤{service_top}）\n"
+        f"{service[1][1]}：排名{service_top}%-{service_mid}%（{service_top}<X≤{service_mid}）\n"
+        f"{service[2][1]}：排名后{100 - service_mid}%（X>{service_mid}）"
+    )
+    service_example = "服务" + service[1][1]
     return SYS_PROMPT_TEMPLATE.substitute(
         sales_top=sales_top, sales_good=sales_good, sales_rules=sales_rules,
         tc_top=tc_top, tc_rules=tc_rules,
+        service_rules=service_rules, service_example=service_example,
     )

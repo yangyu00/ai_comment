@@ -1,11 +1,12 @@
 """集中配置：平台默认值、路径工厂与任务配置投影。
 
 - ``Settings`` 的字段默认值只是**平台中性兜底**（不含任何业务线专属值）；
-  命名、调度、轮询、身份标识等业务差异全部来自 ``profiles/<name>/`` 的
-  ``SETTING_DEFAULTS``，由 ``from_env()`` 合并，同名 ``AC_*`` 仍为最高优先级。
+  平台公共默认由 ``profiles.PLATFORM_SETTING_DEFAULTS`` 单源给出，命名、调度、
+  轮询、身份标识等业务差异由 ``profiles/<name>/`` 的 ``SETTING_DEFAULTS`` 差异补丁
+  给出，``from_env()`` 逐层合并，同名 ``AC_*`` 仍为最高优先级。
 - ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
   默认值由 ``dataclasses.fields()`` 派生，声明表不重复写默认值。
-- 项目根 = 启动工作目录（容器 ``-w /app``，裸机在项目根运行），
+- 项目根 = 模块导入时的启动工作目录（容器 ``-w /app``，裸机在项目根运行），
   源码挂载与安装到 site-packages 行为一致。
 - ``transport_config()`` 是流水线任务唯一的运行时配置来源，含已解析好的四个路径。
 """
@@ -20,7 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Mapping, Optional
 
-from ai_comment.profiles import DEFAULT_PROFILE, PROFILE_NAMES, get_profile
+from ai_comment.profiles import (DEFAULT_PROFILE, PLATFORM_SETTING_DEFAULTS,
+                                 PROFILE_NAMES, get_profile)
 
 PROJECT_ROOT = Path.cwd()
 
@@ -56,7 +58,7 @@ class Settings:
     input_suffix: str = ""      # 空 = 回落 file_main_suffix
     output_suffix: str = ""     # 空 = 回落 file_main_suffix
 
-    # 平台中性兜底值；from_env() 会用当前业务线的 SETTING_DEFAULTS 覆盖
+    # 平台中性兜底值；from_env() 会用平台公共默认 + 当前业务线差异补丁覆盖
     update_hour: int = 0
     update_minute: int = 0
     update_second: int = 0
@@ -185,20 +187,21 @@ class Settings:
                  profile: Optional[str] = None) -> "Settings":
         """构造单条业务线的配置实例。
 
-        ``profile`` 由平台常驻调度显式注入（优先级最高）；``AC_PROFILE`` 仍可用于
-        单实例构造（``--check`` / ``--once`` 定位与离线测试），两者都不给时回落到
-        frontline 中性兜底。凭据等平台级配置始终来自同一份 env。
+        合并顺序：dataclass 中性兜底 → 平台公共默认 → 业务线差异补丁 →
+        同名 ``AC_*`` 环境变量（最高优先级）。``profile`` 由平台常驻调度显式注入，
+        ``AC_PROFILE`` 仍可用于单实例构造（``--check`` / ``--once`` 定位与离线测试）。
+        凭据等平台级配置始终来自同一份 env。
         """
         e = env if env is not None else os.environ
         profile_name = ((profile or "").strip()
                         or (e.get("AC_PROFILE", "") or "").strip()
                         or _SETTINGS_DEFAULTS["profile"])
         try:
-            profile = get_profile(profile_name)
+            profile_obj = get_profile(profile_name)
         except ValueError as exc:
             raise ConfigurationError(str(exc)) from exc
-        # 业务线预设叠在 dataclass 默认值之上；同名 AC_* 环境变量仍是最高优先级
-        defaults = {**_SETTINGS_DEFAULTS, **profile.setting_defaults}
+        defaults = {**_SETTINGS_DEFAULTS, **PLATFORM_SETTING_DEFAULTS,
+                    **profile_obj.setting_defaults}
 
         values = {spec.attr: _read_env(e, spec, defaults[spec.attr])
                   for spec in _SETTINGS_FIELDS}

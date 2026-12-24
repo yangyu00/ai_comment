@@ -65,12 +65,13 @@ class PromptRegistryTest(unittest.TestCase):
 class PromptTextFrozenTest(unittest.TestCase):
     """提示词文案哈希锁定的验收基线：BASELINE 固定 sys_prompt 与用户提示词模板的 SHA-256。
 
-    任何措辞/角色名词改动都会让本测试失败。
+    任何措辞/角色名词改动都会让本测试失败。服务能力三档与评级示例已改为由
+    RatingRules.service_breaks 渲染，故哈希基线随规则同源化一并更新（0.8.0）。
     """
 
     BASELINE = {
-        "ai01_sys": "72aaf6438d00455385ffd0080d92e404852f853d9bd4b734b3b39c29896ff11e",
-        "ai02_sys": "244fd94808252d7e11a0d735b6c173c796d2818c14dbbeaa50fe2edde92c1d1c",
+        "ai01_sys": "7200998c967f9bb71522da7e85c3433eec098b0d2f70ba15d3e16f73ff506d6f",
+        "ai02_sys": "a68958770e076e2151505c25b32a9a82563631450a195496d97a169aee314936",
         "user_template": "72ca84c8f89f609329f60a0e9d2c16b81e87d43de7a8efac2f5ffcb31cdead28",
     }
 
@@ -79,11 +80,26 @@ class PromptTextFrozenTest(unittest.TestCase):
         import hashlib
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-    def test_sys_prompts_match_0_3_0_byte_for_byte(self):
+    def test_sys_prompts_match_baseline(self):
         self.assertEqual(self._sha(prompt_registry.get("1").sys_prompt),
                          self.BASELINE["ai01_sys"])
         self.assertEqual(self._sha(prompt_registry.get("2").sys_prompt),
                          self.BASELINE["ai02_sys"])
+
+    def test_service_rating_comes_from_rules(self):
+        """评级代码、系统提示词、示例措辞三方同源，不再有冻结的服务档位文案。"""
+        for type_id, rules in (("1", AI01_RULES), ("2", AI02_RULES)):
+            with self.subTest(type_id=type_id):
+                text = prompt_registry.get(type_id).sys_prompt
+                for _, phrase in rules.service_breaks:
+                    self.assertIn(phrase, text)
+                self.assertIn("服务" + rules.service_breaks[1][1], text)
+        # 两套规则的中档措辞不同，系统提示词必须随规则分叉
+        self.assertNotEqual(AI01_RULES.service_breaks, AI02_RULES.service_breaks)
+        self.assertIn(AI01_RULES.service_breaks[1][1],
+                      prompt_registry.get("1").sys_prompt)
+        self.assertNotIn(AI01_RULES.service_breaks[1][1],
+                         prompt_registry.get("2").sys_prompt)
 
     def test_role_wording_is_unchanged(self):
         for type_id in ("1", "2", "3"):

@@ -11,9 +11,14 @@
 * 提示词包与「行 → 提示词包键」的映射；
 * 文件名内 14 位时间戳的生成规则（按日 / 按月固定 01 日）；
 * 输入 / 输出后缀（csv / AVL）；
-* 一组业务线默认配置（命名契约、调度、轮询、身份标识集合）。
+* 一组**差异补丁** ``SETTING_DEFAULTS``（只写与平台公共默认不同的项）。
 
-``Profile`` 只描述这四项差异，不承载任何 IO。config / clients / pipeline /
+平台公共默认集中在 ``PLATFORM_SETTING_DEFAULTS``（本文件），业务线只声明差异，
+``Settings.from_env`` 按「dataclass 中性兜底 → 平台公共默认 → 业务差异补丁 →
+同名 AC_* 环境变量」逐层合并。dataclass 字段本身只是最底层的中性兜底，
+不含任何业务线专属值。
+
+``Profile`` 只描述上述四项差异，不承载任何 IO。config / clients / pipeline /
 runtime 各层不含任何业务线专属契约或提示词，``Settings`` 把当前 Profile 投影进
 ``transport_config()``，任务侧依旧不读环境变量、不读全局单例。
 
@@ -31,9 +36,24 @@ from typing import Callable, Mapping
 
 from ai_comment.prompts.registry import PromptRegistry
 
-__all__ = ["Profile", "PROFILE_NAMES", "DEFAULT_PROFILE", "get_profile", "day_based_inner_time_str"]
+__all__ = ["Profile", "PROFILE_NAMES", "DEFAULT_PROFILE", "get_profile",
+           "day_based_inner_time_str", "PLATFORM_SETTING_DEFAULTS"]
 
 DEFAULT_PROFILE = "frontline"
+
+# 平台级公共默认：三条业务线一致的项只在此定义一次。
+# 业务线的 SETTING_DEFAULTS 只写与这里不同的项（差异补丁），不再整表复制。
+PLATFORM_SETTING_DEFAULTS: Mapping = {
+    "update_second": 0,
+    "update_day_of_month": None,
+    "delay_second": 300,
+    "batch_size": 12,
+    "file_main_suffix": "csv",
+    "input_suffix": "",
+    "output_suffix": "",
+    "interval_seconds": 600,
+    "retry_times": 120,
+}
 
 
 def day_based_inner_time_str(trigger_time: datetime) -> str:

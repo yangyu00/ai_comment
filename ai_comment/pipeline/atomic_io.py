@@ -1,8 +1,11 @@
-"""原子写与原子下载：输入输出两侧对称，避免留下能被误判为完整的残缺文件。
+"""原子写、原子下载与批次取消判定：输入输出两侧对称，避免留下能被误判为完整的残缺文件。
 
 临时文件名带 PID：常驻容器与补跑实例、或超时取消后仍在运行的线程，不会
 再争用同一个 ``.part`` 并互相 ``os.replace``。文件名仍以 ``.part`` 结尾，
 保留期清理的活跃残留保护规则继续生效。
+
+远端回传同样使用带 PID 的 ``.part`` + rename（见 clients/sftp_client.py::upload），
+本地与远端采用同一套原子性口径。
 """
 
 from __future__ import annotations
@@ -14,6 +17,16 @@ import os
 def part_path(path) -> str:
     """当前进程专属的半成品路径。"""
     return f"{path}.{os.getpid()}.part"
+
+
+def is_cancelled(config) -> bool:
+    """批次已被 wait_for 超时/取消。
+
+    唯一的取消判定口径，供同步 IO 开工前与远端回传落正式名前共用；
+    ``CANCEL_EVENT`` 由 cli.run_scheduled 注入 transport_config。
+    """
+    event = config.get("CANCEL_EVENT")
+    return event is not None and event.is_set()
 
 
 @contextlib.contextmanager

@@ -1,5 +1,9 @@
 .idea/
-# 明文凭据：.env 含 SFTP 密码与模型 API Key，禁止提交（.dockerignore 已忽略）
+.vscode/
+*.iml
+
+# 本地实例配置：.env 由 cp .env.example .env 生成，不进版本控制；
+# .dockerignore 同样排除 .env / .env.*（仅例外保留 .env.example）
 __pycache__/
 *.py[cod]
 *.egg-info/

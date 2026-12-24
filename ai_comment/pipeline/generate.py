@@ -1,11 +1,12 @@
 """阶段 1：逐条生成绩效评语并原子写出明细文件。
 
-- 路径与凭据统一来自 transport_config；
+- 路径与凭据统一来自 transport_config（含 MAX_EMPTY_COMMENT_RATIO，无第二处默认值）；
 - 读取层关闭 pandas 默认 NA 解析并按契约归一化空值，输出不再出现 'nan'；
 - 先写 .part 再原子 replace，异常时清理半成品；
+- 无可处理行直接失败，不落 0 字节正式产物；
 - 结果行数与「应处理行数」校验，不达标即失败上抛；
-- 空评语比例超过 AC_MAX_EMPTY_COMMENT_RATIO 时判批次失败，避免模型服务
-  持续故障时「全空评语 + 行数正确 + 回传成功 + 退出码 0」的静默降级。
+- 空评语比例超过阈值时判批次失败，避免模型服务持续故障时「全空评语 + 行数正确 +
+  回传成功 + 退出码 0」的静默降级。
 """
 
 from __future__ import annotations
@@ -21,11 +22,9 @@ from .atomic_io import atomic_text_write
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_EMPTY_COMMENT_RATIO = 0.2
-
 
 class PipelineResultError(RuntimeError):
-    """输入缺失、结果行数不符、空评语超标或写出失败。"""
+    """输入缺失、无可处理行、结果行数不符、空评语超标或写出失败。"""
 
 
 async def ai_comment(config):
@@ -37,8 +36,7 @@ async def ai_comment(config):
     output_path = config["OUTPUT_PATH"]
     batch_size = config["BATCH_SIZE"]
     type_ids = config["TYPE_IDS"]
-    max_empty_ratio = float(config.get("MAX_EMPTY_COMMENT_RATIO",
-                                       DEFAULT_MAX_EMPTY_COMMENT_RATIO))
+    max_empty_ratio = float(config["MAX_EMPTY_COMMENT_RATIO"])
 
     if not os.path.exists(input_path):
         raise PipelineResultError(f"输入文件不存在: {input_path}")
@@ -89,10 +87,14 @@ async def ai_comment(config):
                     csv_file.write(f"{one_output}\n")
                     output_rows += 1
 
+            # 必须在 os.replace 之前拦截：否则 0 字节文件会成为正式产物并进入保留期
+            if expected_rows == 0:
+                raise PipelineResultError(
+                    f"输入文件无符合契约的可处理行（跳过 {skipped_rows} 行），拒绝写出空结果")
             if output_rows != expected_rows:
                 raise PipelineResultError(
                     f"结果行数校验失败: 应处理 {expected_rows} 行，实际写出 {output_rows} 行")
-            if expected_rows and empty_rows / expected_rows > max_empty_ratio:
+            if empty_rows / expected_rows > max_empty_ratio:
                 raise PipelineResultError(
                     f"空评语比例超标: {empty_rows}/{expected_rows} 行评语为空，"
                     f"阈值 {max_empty_ratio:.0%}，疑似模型服务故障，拒绝回传")

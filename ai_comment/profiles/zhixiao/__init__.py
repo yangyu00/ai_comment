@@ -7,7 +7,7 @@
 * 静态提示词包 zx01；
 * 输入 3 列 / 输出 4 列契约（输入：工号 / 员工产能 / 员工画像；输出：工号 / 员工产能 / 员工画像 / 评语）；
 * 按日文件名时间戳 ``{YYYYMMDD}000000``、输入后缀 AVL、输出后缀 csv；
-* 该业务线的一组默认配置。
+* 一组 ``SETTING_DEFAULTS`` 差异补丁（平台公共默认见 ``profiles/__init__.py``）。
 
 凭据统一走 ``AC_SFTP_*`` / ``AC_MODEL_*`` 环境变量与项目根 .env。
 """
@@ -34,24 +34,15 @@ def prompt_key(values: list) -> str:
 file_inner_time_str = day_based_inner_time_str
 
 
-# 业务线默认配置：只覆盖与 frontline 不同的项，仍可被同名 AC_* 环境变量覆盖
+# 差异补丁：只写与平台公共默认 / dataclass 中性兜底不同的项
 SETTING_DEFAULTS = {
     "update_hour": 17,
-    "update_minute": 0,
-    "update_second": 0,
-    "update_day_of_month": None,
-    "delay_second": 300,
     "type_ids": frozenset({PROMPT_KEY}),
-    "batch_size": 12,
     "input_prefix": "F09276",
     "output_prefix_csv": "WA0314",
-    "file_main_suffix": "csv",
     "input_suffix": "AVL",
-    "output_suffix": "",
     "remote_input_dir": "/ftpdata2/data_reverse/wangsi",
     "remote_output_dir": "/ftpdata2/data_reverse/wangsi",
-    "interval_seconds": 600,
-    "retry_times": 120,
 }
 
 _registry = PromptRegistry()

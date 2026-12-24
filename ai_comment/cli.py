@@ -7,7 +7,8 @@
 **常驻启动同时调度全部启用的业务线**（默认 frontline / suixiao / zhixiao 三条
 平级同启），每条业务线按自己的 SETTING_DEFAULTS 调度时刻独立唤起；`--profile`
 只用于 `--check` / `--once` 定位单条业务线，不用于"指定一个业务线启动"。
-进程内 asyncio.Lock 与跨进程 fcntl 锁都按业务线隔离，三条互不阻塞。
+进程内 asyncio.Lock 与跨进程 fcntl 锁都按业务线隔离，三条互不阻塞；
+每条线再由 `_supervise_profile` 单独监督，异常只重启该线，不连累其它业务线。
 
 退出码：0 成功；2 配置/连接错误（含非法日期与参数错）；3 运行/启动失败（带完整异常日志）。
 """
@@ -36,6 +37,10 @@ logger = logging.getLogger(__name__)
 TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 
 FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
+
+# 单条业务线异常后的重启退避（秒），上限 60s
+SUPERVISOR_BACKOFF_SECONDS = 1
+SUPERVISOR_MAX_BACKOFF_SECONDS = 60
 
 # 进程内批次互斥按业务线隔离：三条业务线可并行，同一业务线不重叠
 _SCHEDULE_LOCKS: dict[str, asyncio.Lock] = {}
@@ -159,7 +164,7 @@ async def run_scheduled(settings: Settings) -> None:
                                   settings.schedule_cycle_seconds() - FINISH_MARGIN_SECONDS)
                 await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
             finally:
-                cancel_event.set()  # 阻止残留线程再启动 SFTP IO
+                cancel_event.set()  # 阻止残留线程再启动 SFTP IO / 落正式远端名
                 try:
                     await asyncio.to_thread(cleanup, settings)  # 常驻也每日清理
                 except Exception as exc:
@@ -175,8 +180,30 @@ async def run_scheduled(settings: Settings) -> None:
     await decorated()
 
 
+async def _supervise_profile(settings: Settings) -> None:
+    """单条业务线的监督循环：异常只重启本线，不影响 asyncio.gather 中的其它线。
+
+    正常返回不重启（常驻的 run_scheduled 本应永不返回）；异常按退避重启该线，
+    重启后从下一次唤起开始，**不会自动补跑失败批次**，补跑请用 --once。
+    """
+    backoff = SUPERVISOR_BACKOFF_SECONDS
+    while True:
+        try:
+            await run_scheduled(settings)
+            logger.warning("[%s] 常驻调度正常返回，退出该业务线监督循环", settings.profile)
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception(
+                "[%s] 常驻调度异常，%ss 后仅重启本业务线（不影响其它线；不自动补跑失败批次，"
+                "需补跑请执行 --once）: %s", settings.profile, backoff, exc)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, SUPERVISOR_MAX_BACKOFF_SECONDS)
+
+
 async def run_all_scheduled(settings_map: dict[str, Settings]) -> None:
-    """常驻入口：全部启用业务线并行常驻，各自按自己的调度时刻唤起。"""
+    """常驻入口：全部启用业务线并行常驻，各自按自己的调度时刻唤起、各自异常隔离。"""
     names = ", ".join(settings_map)
     logger.info("常驻调度启动，同时运行 %d 条业务线：%s", len(settings_map), names)
     for settings in settings_map.values():
@@ -186,7 +213,7 @@ async def run_all_scheduled(settings_map: dict[str, Settings]) -> None:
                     if settings.update_day_of_month is not None else "日",
                     settings.update_hour, settings.update_minute, settings.update_second,
                     settings.delay_second)
-    await asyncio.gather(*(run_scheduled(s) for s in settings_map.values()))
+    await asyncio.gather(*(_supervise_profile(s) for s in settings_map.values()))
 
 
 async def run(settings_map: dict[str, Settings], args: argparse.Namespace) -> None:
@@ -232,11 +259,16 @@ def main(argv: list | None = None) -> int:
     args = parse_args(argv)
     configure_logging(args.log_level)
 
-    if not args.no_env_file:
-        loaded = apply_env_file(Path(args.env_file) if args.env_file else None)
-        logger.info("已从 .env 加载 %d 项配置", len(loaded))
-    else:
-        logger.info("已跳过 .env，仅使用进程环境变量")
+    # .env 加载也纳入退出码契约：编码/权限异常不能绕过 0/2/3
+    try:
+        if not args.no_env_file:
+            loaded = apply_env_file(Path(args.env_file) if args.env_file else None)
+            logger.info("已从 .env 加载 %d 项配置", len(loaded))
+        else:
+            logger.info("已跳过 .env，仅使用进程环境变量")
+    except (ConfigurationError, ValueError, OSError) as exc:
+        print(f"配置错误: {exc}", file=sys.stderr)
+        return 2
 
     try:
         # 常驻默认解析到全部注册业务线；--profile 不参与启动选择，只用于定位

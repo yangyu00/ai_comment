@@ -4,8 +4,8 @@ ai01 / ai02 提示词、20 列契约与三段式渲染由本目录持有；平�
 ``config / clients / pipeline / runtime / cli`` 只提供调度、取数、回传、模型会话、
 日志、锁、原子写与清理等公共能力。
 
-与另外两条业务线一样，这里只描述差异：静态提示词包、20 列数据契约、
-按日文件名时间戳，以及一组业务线默认配置（``SETTING_DEFAULTS``）。
+这里只描述差异：静态提示词包、20 列数据契约、按日文件名时间戳，以及一组
+``SETTING_DEFAULTS`` 差异补丁（平台公共默认见 ``profiles/__init__.py``）。
 """
 
 from __future__ import annotations
@@ -22,24 +22,16 @@ def prompt_key(values: list) -> str:
     return str(values[-1]).replace("\\", "")
 
 
-# 业务线默认配置：原 Settings 中的全部业务差异项，仍可被同名 AC_* 环境变量覆盖
+# 差异补丁：只写与 PLATFORM_SETTING_DEFAULTS / dataclass 中性兜底不同的项，
+# 仍可被同名 AC_* 环境变量覆盖
 SETTING_DEFAULTS = {
     "update_hour": 17,
     "update_minute": 55,
-    "update_second": 0,
-    "update_day_of_month": None,
-    "delay_second": 300,
     "type_ids": DEFAULT_TYPE_IDS,
-    "batch_size": 12,
     "input_prefix": "F09219",
     "output_prefix_csv": "WA0285",
-    "file_main_suffix": "csv",
-    "input_suffix": "",
-    "output_suffix": "",
     "remote_input_dir": "/ftpdata2/data_reverse/wangsi/app_file",
     "remote_output_dir": "/bassgpfs2/data_reverse/wangsi",
-    "interval_seconds": 600,
-    "retry_times": 120,
 }
 
 

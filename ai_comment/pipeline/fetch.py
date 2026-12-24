@@ -13,7 +13,7 @@ import os
 from datetime import datetime
 
 from ai_comment.clients import sftp_client
-from .atomic_io import atomic_download
+from .atomic_io import atomic_download, is_cancelled
 
 logger = logging.getLogger(__name__)
 
@@ -26,14 +26,8 @@ def _input_ready(local_path: str) -> bool:
     return os.path.exists(local_path) and os.path.getsize(local_path) > 0
 
 
-def _cancelled(config) -> bool:
-    """批次已被超时/取消，避免残留线程再启动一次外部 IO。"""
-    event = config.get("CANCEL_EVENT")
-    return event is not None and event.is_set()
-
-
 def _fetch_once(config, remote_path: str, local_path: str) -> None:
-    if _cancelled(config):
+    if is_cancelled(config):
         return
     ssh = sftp_client.connect(config)
     try:
