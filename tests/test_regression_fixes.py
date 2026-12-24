@@ -25,7 +25,7 @@ TRIGGER = datetime(2025, 12, 21)
 
 class SingleSourceTest(unittest.TestCase):
     def test_cancel_predicate_is_shared(self):
-        """fetch / upload 不再各自定义 _cancelled，统一用 atomic_io.is_cancelled。"""
+        """fetch / upload 统一用 atomic_io.is_cancelled。"""
         self.assertIs(fetch.is_cancelled, atomic_io.is_cancelled)
         self.assertIs(upload.is_cancelled, atomic_io.is_cancelled)
         self.assertFalse(hasattr(fetch, "_cancelled"))
@@ -58,7 +58,6 @@ class SingleSourceTest(unittest.TestCase):
                         self.assertNotEqual(
                             value, PLATFORM_SETTING_DEFAULTS[key],
                             f"{name} 重复声明了平台公共默认 {key}")
-        # 合并结果仍与整改前的业务预设一致
         m = {n: Settings.from_env({}, profile=n) for n in PROFILE_NAMES}
         self.assertEqual([m[n].batch_size for n in PROFILE_NAMES], [12, 12, 12])
         self.assertEqual([m[n].interval_seconds for n in PROFILE_NAMES], [600, 3600, 600])

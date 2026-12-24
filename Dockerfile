@@ -1,4 +1,4 @@
-# ai_comment 标准 Dockerfile（路径 A：联网 + docker daemon 直接 build）
+# ai_comment 标准 Dockerfile（联网 + docker daemon 直接 build）
 # 依赖层单独成层、源码层在后（挂卷 -v <项目根>:/app 会覆盖该层）。
 FROM python:3.12-slim
 
@@ -33,7 +33,7 @@ ENV PYTHONUNBUFFERED=1 \
 HEALTHCHECK --interval=60s --timeout=20s --start-period=10s --retries=3 \
     CMD python3 -m ai_comment --check || exit 1
 
-# 归档 config.User 为 0:0，运行时由 run.sh 的 --user "${HOST_UID}:${HOST_GID}" 覆盖；
+# 镜像 USER 0:0，运行时由 run.sh 的 --user "${HOST_UID}:${HOST_GID}" 覆盖；
 # 非 root 是运行时参数，不写进镜像 config。
 USER 0:0
 

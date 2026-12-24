@@ -30,7 +30,7 @@ ai_comment 容器运行说明（部署侧交付版）
   .env 放在项目根，由挂卷 -v <项目根>:/app 提供，config/env.py
   启动时读取一次，改完必须重启容器；或者完全不建 .env，用 docker run -e 注入同名键。
 
-  6 项必填凭据（运行时注入，仓库不含任何真实值）：
+  6 项必填凭据（tarball 内含 .env 实例值，也可用 docker run -e 注入）：
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD
     AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
   可选项：AC_SFTP_PORT（默认 22，出站）、AC_PROFILES（启用集合，默认三条全启）、
@@ -128,7 +128,7 @@ ai_comment 容器运行说明（部署侧交付版）
   失败批次**，补跑请用 --once；如需告警，在容器编排层监听非零退出与 RestartCount。
   批次内按 sftp_get → ai_comment → sftp_put 顺序执行；同步 IO 走 asyncio.to_thread。
   无 HTTP 路由、无后台 Web 线程。
-  启动后自检（按本次实测能力）：
+  启动后自检：
     ./run.sh check                       # 三条启用业务线各打印一行「配置自检通过」
     ./run.sh cli --check --profile suixiao
     ./run.sh exec python3 -c 'import pandas,aiohttp,paramiko;print("deps ok")'

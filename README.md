@@ -103,7 +103,7 @@
 ### 必填凭据（6 项，缺失即退出码 2）
 
 `AC_SFTP_HOST` / `AC_SFTP_USER` / `AC_SFTP_PASSWORD`、`AC_MODEL_BASE_URL` / `AC_MODEL_NAME` / `AC_MODEL_KEY`。
-6 项取值与获取渠道 / 责任人由部署环境提供（占位：`<SFTP 凭据责任人>` / `<模型 API 凭据责任人>`）；仓库只在 `.env.example` 给出同名占位键，不提供真实取值。缺失时 `Settings.validate()` 抛 `ConfigurationError`，`cli.main()` 返回退出码 2。属外部依赖。
+6 项取值与获取渠道 / 责任人由部署环境提供（占位：`<SFTP 凭据责任人>` / `<模型 API 凭据责任人>`）；`.env.example` 只给出同名占位键，tarball 另附 `.env` 实配（含 6 项凭据真实值），该文件由 `.dockerignore` 排除、不进镜像。缺失时 `Settings.validate()` 抛 `ConfigurationError`，`cli.main()` 返回退出码 2。属外部依赖。
 
 模型侧上游契约：`AC_MODEL_BASE_URL` 需为 OpenAI 兼容 `/v1/chat/completions` 完整地址（占位形态见 `.env.example`），请求为 `POST`，头 `Authorization: Bearer ${AC_MODEL_KEY}`，体含 `model` = `AC_MODEL_NAME`、`messages`（system / user 两条）、`temperature` = `AC_MODEL_TEMPERATURE`；`AC_MODEL_TIMEOUT_SECONDS` 作为 `aiohttp.ClientTimeout(total=...)`，每个批次复用一个 `ClientSession`。响应文本取 `choices[0].message.content`；`KeyError` / `IndexError` / `TypeError` / `ValueError` 记 ERROR 后降级为空串，超时与其它异常按 `AC_MODEL_MAX_RETRIES` 退避重试（`min(2 ** (attempt - 1), 8)` 秒），耗尽记 ERROR 后降级为空串。属外部依赖。`AC_MODEL_MAX_RETRIES` 取 0 时 `ModelClient` 仍至少发起 1 次请求（`max(1, ...)`）。
 
@@ -270,7 +270,7 @@ python -m unittest discover -s tests -v
 
 覆盖：配置声明表与校验、默认值单源、`.env` 解析与优先级、20 列数据契约与渲染顺序、路径工厂、静态提示词注册与阈值表、提示词文案哈希锁定与「服务评级由 RatingRules 渲染」、三段式评语解析、顺序调度器、CLI 参数互斥与退出码契约、`--check` 无副作用、保留期 dry-run / 真实清理 / 活跃残留保护 / 自定义命名契约、统一日志格式、跨进程锁、SFTP 超时参数、原子下载与原子写、常驻每日清理。其中 `test_pipeline.py` 注入假模型客户端，跑通「输入 → 评语 → WA0285 明细」全链路并核验 20 列、三段 JSON、空值归一化与输入缺失上抛。
 
-`test_config_sources.py` 另断言业务线注册表单源、业务线之间无私有契约引用、配置模板业务线无关、`.env.full.example` 覆盖 `settings.py` 实际读取的全部 `AC_*` 键且业务专属值均注释化，以及 IDE 目录 。`test_multi_profile.py` 核验默认启用集合为三条、子集去重保序与未知名拒绝、每条实例各用自己的差异补丁、锁路径与进程内锁按业务线隔离、`run_all_scheduled` 为每条各起一个独立调度、启动前清理覆盖三条命名契约、`--check` 默认打印全部三条。`test_regression_fixes.py` 覆盖本轮整改：取消判定单源、无重复默认阈值、差异补丁不重复平台公共值、单段评语输出共基类、版本单源、远端原子回传与取消后不 rename、全跳过不落空产物、单线异常隔离、`.env` 读取异常映射退出码 2。
+`test_config_sources.py` 另断言业务线注册表单源、业务线之间无私有契约引用、配置模板业务线无关、`.env.full.example` 覆盖 `settings.py` 实际读取的全部 `AC_*` 键且业务专属值均注释化，以及 IDE 目录仅断言「已被版本控制忽略」。`test_multi_profile.py` 核验默认启用集合为三条、子集去重保序与未知名拒绝、每条实例各用自己的差异补丁、锁路径与进程内锁按业务线隔离、`run_all_scheduled` 为每条各起一个独立调度、启动前清理覆盖三条命名契约、`--check` 默认打印全部三条。`test_regression_fixes.py` 覆盖本轮整改：取消判定单源、无重复默认阈值、差异补丁不重复平台公共值、单段评语输出共基类、版本单源、远端原子回传与取消后不 rename、全跳过不落空产物、单线异常隔离、`.env` 读取异常映射退出码 2。
 
 可判定的成功信号：`python -m ai_comment --check` 为**三条启用业务线各打印一行**「配置自检通过：业务线 …」后返回 0，不创建目录、不做清理、不连外部服务；`python -m ai_comment` 常驻启动打印「同时运行 3 条业务线」并逐行列出各自唤起时刻；`python -m unittest discover -s tests -v` 18 个 `test_*.py`、190 项全离线通过；批次执行时调度器按 `sftp_get` → `ai_comment` → `sftp_put` 顺序打印「任务完成」并以「批次 {YYYY-MM-DD} 执行完成：成功 3」结束，`sftp_put` 打印「传输 … 完成」，CLI 最终返回退出码 0；退出码 2 为配置 / 连接类错误、3 为运行失败（带 traceback）。
 

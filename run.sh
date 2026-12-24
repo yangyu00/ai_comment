@@ -6,7 +6,7 @@ set -euo pipefail
 IMAGE="${IMAGE:-ai_comment:runtime-selfcontained}"
 CONTAINER_NAME="${CONTAINER_NAME:-ai_comment}"
 ACTIVE_CONTAINER_NAME="$CONTAINER_NAME"
-# 与两条镜像路径的 WorkingDir 一致（标准 Dockerfile 与归档 config 均为 /app）
+# 与镜像的 WorkingDir 一致（Dockerfile 中为 /app）
 WORKING_DIR="${WORKING_DIR:-/app}"
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${PROJECT_ROOT_OVERRIDE:-${PROJECT_ROOT}}"

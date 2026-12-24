@@ -65,8 +65,7 @@ class PromptRegistryTest(unittest.TestCase):
 class PromptTextFrozenTest(unittest.TestCase):
     """提示词文案哈希锁定的验收基线：BASELINE 固定 sys_prompt 与用户提示词模板的 SHA-256。
 
-    任何措辞/角色名词改动都会让本测试失败。服务能力三档与评级示例已改为由
-    RatingRules.service_breaks 渲染，故哈希基线随规则同源化一并更新（0.8.0）。
+    任何措辞/角色名词改动都会让本测试失败。
     """
 
     BASELINE = {
