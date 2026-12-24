@@ -34,7 +34,9 @@
 {"title1": "能力定位", "content1": "...", "title2": "关键数据", "content2": "...", "title3": "训练建议", "content3": "..."}
 ```
 
-评级口径由 `profiles/frontline/prompts.py` 的 `RatingRules` 阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异只在阈值：ai01 销售 30/50/90、转型 30/70；ai02 销售 30/50/80、转型 30/80。系统提示词与用户提示词模板冻结在 `profiles/frontline/text.py`，由 `RatingRules` 填入 `SYS_PROMPT_TEMPLATE` 的 `${sales_top}` / `${sales_good}` / `${tc_top}` 三个数字与 `${sales_rules}` / `${tc_rules}` 两行等级规则，其余文案冻结不动。
+三段式评语的结构与标题由 `profiles/frontline/render.py` 固定：`_SECTIONS` 按「能力定位 / 关键数据参照 / 针对性训练建议」三个标签从模型自由文本切出 `content1` / `content2` / `content3`，`_TITLES` 给出 `title1` / `title2` / `title3` 分别为「能力定位 / 关键数据 / 训练建议」，未匹配到的段内容为空串。
+
+评级口径由 `profiles/frontline/prompts.py` 的 `RatingRules` 阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异在阈值与等级后缀词：ai01 销售 30/50/90、转型 30/70、销售第三档「一般且有待提升」、服务中档「稳定但效率有待提升」；ai02 销售 30/50/80、转型 30/80、销售第三档「一般」、服务中档「稳定」。系统提示词与用户提示词模板冻结在 `profiles/frontline/text.py`，由 `RatingRules` 填入 `SYS_PROMPT_TEMPLATE` 的 `${sales_top}` / `${sales_good}` / `${tc_top}` 三个数字与 `${sales_rules}` / `${tc_rules}` 两行等级规则，其余文案冻结不动。
 
 ### 处理流水线
 
@@ -88,9 +90,9 @@
 
 ## 4. 配置
 
-启动顺序固定为 `configure_logging → apply_env_file → Settings.from_env → validate`。进程环境变量优先于 `.env`；`.env` 只在启动时读一次；日志只打印键名不打印值。`Settings` 实例由 `cli` 显式传给 `run()`，再由 `transport_config()` 投影成任务字典，任务侧不读环境变量、不读全局单例。
+启动顺序固定为 `configure_logging → apply_env_file → resolve_profiles → 逐业务线 Settings.from_env(profile=...) → validate`。进程环境变量优先于 `.env`；`.env` 只在启动时读一次；日志只打印键名不打印值。`Settings` 实例由 `cli` 显式传给 `run()`，再由 `transport_config()` 投影成任务字典，任务侧不读环境变量、不读全局单例。
 
-**默认值分层、各自单源**：`Settings` / `ModelSettings` / `SftpSettings` 的 dataclass 字段默认值只是平台中性兜底（不含业务线专属值），`_SETTINGS_FIELDS` 等声明表只声明 `AC_*` 键名与类型，`from_env()` 用 `dataclasses.fields()` 派生兜底值，再合并当前业务线 `SETTING_DEFAULTS`。`Settings.default()` 走 `cls.from_env({})` 即生产同一构造路径；`Settings()` 只代表中性兜底，二者不再等价，由 `tests/test_settings.py` / `test_config_sources.py` 分别断言。
+**默认值分层、各自单源**：`Settings` / `ModelSettings` / `SftpSettings` 的 dataclass 字段默认值只是平台中性兜底（不含业务线专属值），`_SETTINGS_FIELDS` 等声明表只声明 `AC_*` 键名与类型，`from_env()` 用 `dataclasses.fields()` 派生兜底值，再合并当前业务线 `SETTING_DEFAULTS`。`Settings.default()` 走 `cls.from_env({})` 即生产同一构造路径；`Settings()` 只代表中性兜底，二者不同，由 `tests/test_settings.py` / `test_config_sources.py` 分别断言。
 
 **配置模板也是单源**：`.env.example` 是唯一部署模板，三条业务线共用，只含 `AC_PROFILES` 启用集合、6 项凭据与 `AC_SFTP_PORT`；默认（不设或留空）启用全部注册业务线，仅在维护期临时停用某条时改它。`.env.full.example` 是全部可覆盖键的参考清单，业务线专属值一律注释化，避免整体启用时遮蔽 `SETTING_DEFAULTS`。`AC_PROFILE`（单数）只用于单实例构造定位，不作为启动开关。
 
@@ -131,7 +133,7 @@ SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sft
 
 ### 业务线预设与启用集合（AC_PROFILES）
 
-`ai_comment/profiles/` 下三条业务线目录平级，各自在 `__init__.py::SETTING_DEFAULTS` 给出全部业务差异：`frontline`、`suixiao`、`zhixiao`。名字与惰性构造器统一登记在 `profiles/__init__.py::_PROFILE_BUILDERS`，`PROFILE_NAMES` 与 `get_profile()` 由注册表派生，新增业务线只需登记一行；`cli.main()` 用 `config.resolve_profiles()` 解析 `AC_PROFILES`（默认全集），为每条业务线构造一个 `Settings.from_env(profile=...)` 实例，凭据等平台级配置共享同一份 env。`Settings` 的 dataclass 默认值只是平台中性兜底，不偏向任何一条业务线；同名 `AC_*` 环境变量仍是最高优先级。`--profile` 不再参与启动选择，只用于 `--check` / `--once` 定位单条业务线。
+`ai_comment/profiles/` 下三条业务线目录平级，各自在 `__init__.py::SETTING_DEFAULTS` 给出全部业务差异：`frontline`、`suixiao`、`zhixiao`。名字与惰性构造器统一登记在 `profiles/__init__.py::_PROFILE_BUILDERS`，`PROFILE_NAMES` 与 `get_profile()` 由注册表派生，新增业务线只需登记一行；`cli.main()` 用 `config.resolve_profiles()` 解析 `AC_PROFILES`（默认全集），为每条业务线构造一个 `Settings.from_env(profile=...)` 实例，凭据等平台级配置共享同一份 env。`Settings` 的 dataclass 默认值只是平台中性兜底，不偏向任何一条业务线；同名 `AC_*` 环境变量仍是最高优先级。`--profile` 不参与启动选择，只用于 `--check` / `--once` 定位单条业务线。
 
 **优先级：进程环境变量 > `.env` > 业务线预设 > dataclass 默认值。**
 
@@ -199,7 +201,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 ## 6. 数据契约
 
-三条业务线各有一套契约，分别由 `profiles/<name>/` 持有；平台层只共用空值归一化口径，不规定列数。本节先给出 frontline 的 20 列契约。
+三条业务线各有一套契约，分别由 `profiles/<name>/` 持有；平台层共用空值归一化口径与宽松评语解析口径，不规定列数。本节先给出 frontline 的 20 列契约。
 
 输入 / 输出均为 **Tab 分隔、无表头、UTF-8、固定 20 列** 的 TSV，后缀是 `.csv`，不要按逗号解析。列顺序唯一定义在 `profiles/frontline/columns.py::OUTPUT_FIELDS`（`INPUT_COLUMNS` / `OUTPUT_COLUMNS` 同序），`QaOutputBase.__str__` 直接遍历该常量：
 

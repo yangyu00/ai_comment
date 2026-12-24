@@ -5,7 +5,7 @@
 业务线的差异：
 
 * 静态提示词包 zx01；
-* 4 列输入输出契约（工号 / 员工产能 / 员工画像 / 评语）；
+* 输入 3 列 / 输出 4 列契约（输入：工号 / 员工产能 / 员工画像；输出：工号 / 员工产能 / 员工画像 / 评语）；
 * 按日文件名时间戳 ``{YYYYMMDD}000000``、输入后缀 AVL、输出后缀 csv；
 * 该业务线的一组默认配置。
 
@@ -47,7 +47,7 @@ SETTING_DEFAULTS = {
     "output_prefix_csv": "WA0314",
     "file_main_suffix": "csv",
     "input_suffix": "AVL",
-    "output_suffix": "",          # 回落 file_main_suffix（csv）
+    "output_suffix": "",
     "remote_input_dir": "/ftpdata2/data_reverse/wangsi",
     "remote_output_dir": "/ftpdata2/data_reverse/wangsi",
     "interval_seconds": 600,

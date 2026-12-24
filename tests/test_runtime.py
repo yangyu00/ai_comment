@@ -138,7 +138,7 @@ class ScheduledLifecycleTest(unittest.TestCase):
         self.assertIn(("release", 42), calls)
 
     def test_budget_leaves_gap_before_next_wakeup(self):
-        """超期兜底跟随业务线唤起周期，不再由孤立常量锁死日度口径。"""
+        """超期兜底跟随业务线唤起周期。"""
         daily = Settings.from_env({})
         self.assertEqual(daily.schedule_cycle_seconds(), 86400)
         budget = daily.delay_second + daily.interval_seconds * max(1, daily.retry_times)

@@ -1,4 +1,4 @@
-"""直销日度业务线（ai_comment_zhixiao 融入）的离线回归：配置、启动、契约、全链路。
+"""直销日度业务线的离线回归：配置、启动、契约、全链路。
 
 全部离线：不连 SFTP / 模型服务；模型调用通过注入假客户端完成。
 """
@@ -159,7 +159,7 @@ class ZhixiaoContractTest(unittest.TestCase):
         return ZxQaOutput(ZxQaInput("c52xy01b", "高产能人员", "强外拓型"))
 
     def test_input_rejects_extra_columns(self):
-        """3 列契约固定：上游多给一列直接暴露，不再用 *extra 静默吞掉。"""
+        """3 列契约固定：上游多给一列直接暴露。"""
         inp = ZxQaInput("c52xy01b", "高产能人员", "强外拓型")
         self.assertEqual((inp.employee_id, inp.cn_type, inp.wt_type),
                          ("c52xy01b", "高产能人员", "强外拓型"))

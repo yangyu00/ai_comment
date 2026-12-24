@@ -49,7 +49,7 @@ SETTING_DEFAULTS = {
     "output_prefix_csv": "WA0315",
     "file_main_suffix": "csv",
     "input_suffix": "AVL",
-    "output_suffix": "",          # 回落 file_main_suffix（csv）
+    "output_suffix": "",
     "remote_input_dir": "/ftpdata2/data_reverse/wangsi",
     "remote_output_dir": "/ftpdata2/data_reverse/wangsi",
     "interval_seconds": 3600,

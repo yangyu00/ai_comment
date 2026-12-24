@@ -34,8 +34,8 @@ SETTING_DEFAULTS = {
     "input_prefix": "F09219",
     "output_prefix_csv": "WA0285",
     "file_main_suffix": "csv",
-    "input_suffix": "",          # 回落 file_main_suffix（csv）
-    "output_suffix": "",         # 回落 file_main_suffix（csv）
+    "input_suffix": "",
+    "output_suffix": "",
     "remote_input_dir": "/ftpdata2/data_reverse/wangsi/app_file",
     "remote_output_dir": "/bassgpfs2/data_reverse/wangsi",
     "interval_seconds": 600,
