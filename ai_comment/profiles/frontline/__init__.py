@@ -1,8 +1,8 @@
-"""frontline 业务线（原 ai_comment 仓库，现与 suixiao / zhixiao 平级）。
+"""frontline 业务线（与 suixiao / zhixiao 平级）。
 
-原项目 ``prompts/`` 的 ai01 / ai02 提示词、``contract/`` 的 20 列契约与三段式
-渲染，全部下沉到本目录；平台层 ``config / clients / pipeline / runtime / cli``
-只提供调度、取数、回传、模型会话、日志、锁、原子写与清理等公共能力。
+ai01 / ai02 提示词、20 列契约与三段式渲染由本目录持有；平台层
+``config / clients / pipeline / runtime / cli`` 只提供调度、取数、回传、模型会话、
+日志、锁、原子写与清理等公共能力。
 
 与另外两条业务线一样，这里只描述差异：静态提示词包、20 列数据契约、
 按日文件名时间戳，以及一组业务线默认配置（``SETTING_DEFAULTS``）。

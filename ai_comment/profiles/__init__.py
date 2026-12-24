@@ -1,10 +1,10 @@
 """业务线（Profile）：把不同批次作业的差异收敛到一处，供 config 层投影。
 
-平台承载三条**平级**业务线，各自对应一个原始仓库：
+平台承载三条**平级**业务线：
 
-* ``frontline`` —— 原 ``ai_comment``（即 ai_comment_frontline，每日 20 列三段式评语）；
-* ``suixiao``  —— 原 ``ai_comment_suixiao``（每月 4 列随销总结评语）；
-* ``zhixiao``  —— 原 ``ai_comment_zhixiao``（每日 3→4 列直销总结评语）。
+* ``frontline`` —— 每日 20 列三段式评语；
+* ``suixiao``  —— 每月 4 列随销总结评语；
+* ``zhixiao``  —— 每日 3→4 列直销总结评语。
 
 三者的差异集中在四处，全部由各自的 ``profiles/<name>/`` 描述：
 

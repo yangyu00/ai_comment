@@ -1,7 +1,7 @@
 """提示词文本的唯一事实源（文案冻结）。
 
 ai01（营业员）与 ai02（单厅/多厅店总）共用同一份系统提示词与用户提示词模板；
-角色名词等文案固定不渲染，``render_sys_prompt`` 用 ``prompts.base.RatingRules`` 填入
+角色名词等文案固定不渲染，``render_sys_prompt`` 用 ``profiles/frontline/base.py`` 的 ``RatingRules`` 阈值表填入
 ``SYS_PROMPT_TEMPLATE`` 的阈值数字与 ``${sales_rules}`` / ``${tc_rules}`` 两行等级规则。
 新增一类人员只需给出一组阈值。
 """

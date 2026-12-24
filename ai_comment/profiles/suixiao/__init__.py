@@ -1,18 +1,14 @@
-"""随销月度评语业务线（由 ai_comment_suixiao 融入）。
+"""随销月度评语业务线。
 
-原项目的 ``main.py`` / ``spec_run_once.py`` / ``tasks/sftp_service.py`` /
-``tools/scheduler.py`` / ``tools/model_conn.py`` / ``config.py`` 所提供的
-调度、取数、回传、模型会话、日志、锁、原子写与清理能力，全部由 ai_comment
-的 ``cli / runtime / pipeline / clients / config`` 层承接，此处只保留差异：
+调度、取数、回传、模型会话、日志、锁、原子写与清理能力由
+``cli / runtime / pipeline / clients / config`` 层提供，此处只保留差异：
 
-* 静态提示词包 sx01（原先靠 pkgutil 扫描 + 按路径 exec_module 动态加载）；
+* 静态提示词包 sx01；
 * 4 列输入输出契约与宽松评语解析；
 * 月度文件名时间戳 ``{YYYYMM}01000000``、输入后缀 AVL、输出后缀 csv；
-* 该业务线的一组默认配置（原 config.py 中的非敏感情项）。
+* 该业务线的一组默认配置。
 
-原 config.py 里的 SFTP / 模型 / MySQL 明文凭据一律不迁入，统一走
-``AC_SFTP_*`` / ``AC_MODEL_*`` 环境变量与项目根 .env；MySQL 配置在业务代码中
-从未被使用，不纳入融合范围。
+凭据统一走 ``AC_SFTP_*`` / ``AC_MODEL_*`` 环境变量与项目根 .env。
 """
 
 from __future__ import annotations

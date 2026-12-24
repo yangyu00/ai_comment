@@ -1,7 +1,7 @@
-"""直销日度评语的提示词文本唯一事实源（自 ai_comment_zhixiao 的 zx01/prompt.py 原样迁入）。
+"""直销日度评语的提示词文本唯一事实源（文案冻结）。
 
-文案一字不动；仅把原先按文件路径动态加载的 ``tools._template.Template``
-换成标准库 ``string.Template``（项目要求 Python >= 3.11，具备 get_identifiers）。
+用户提示词模板使用标准库 ``string.Template``（项目要求 Python >= 3.11，
+具备 get_identifiers）。
 """
 
 from __future__ import annotations

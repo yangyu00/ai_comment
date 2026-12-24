@@ -1,8 +1,5 @@
 """直销日度评语的数据契约（无表头 TSV：输入 3 列、输出 4 列）。
 
-自 ai_comment_zhixiao 的 ``prompts/base_template/base_qa_io.py`` 与
-``prompts/zx01/prompt.py`` 迁入，行为对齐：
-
 * 输入 3 列：工号 / 员工产能（cn_type） / 员工画像（wt_type）；
 * 输出 4 列：工号 / 员工产能 / 员工画像 / 评语（下游按位置解析，顺序不可调整）；
 * 评语列是模型返回的 ``performance_review_comments`` 纯文本，不是三段式 JSON。
@@ -13,9 +10,9 @@
 提示词准则里的「高 / 中 / 低三档」「强外拓型人员」等表述不是同一字符串，
 本契约只做原样透传，不做映射或裁剪。
 
-两个仓库的 ``tools/utils.py`` 完全相同，故宽松 JSON 解析复用 suixiao 契约层的
-``extract_comment_payload``（剥思考段、剥 ```json 代码块、中文引号归一、值内
-多余引号清洗），解析失败降级为空串而不是抛异常，保证批次能写出结构完整的行。
+宽松 JSON 解析复用 suixiao 契约层的 ``extract_comment_payload``（剥思考段、
+剥 ```json 代码块、中文引号归一、值内多余引号清洗），解析失败降级为空串
+而不是抛异常，保证批次能写出结构完整的行。
 """
 
 from __future__ import annotations

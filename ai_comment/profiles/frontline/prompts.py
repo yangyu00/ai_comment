@@ -1,4 +1,4 @@
-"""frontline 业务线的 ai01 / ai02 提示词包（原 ``prompts/ai01``、``prompts/ai02`` 合并）。
+"""frontline 业务线的 ai01 / ai02 提示词包。
 
 两类人员只差一组评级阈值与身份标识；系统提示词与用户提示词模板共用
 ``text.py`` 中冻结的文案。注册实例是本业务线私有的 ``PromptRegistry``，
@@ -17,7 +17,7 @@ from .text import USER_PROMPT_TEMPLATE, render_sys_prompt
 # ai01（营业员）与 ai02（单厅/多厅店总）的身份标识
 AI01_TYPE_IDS = ("1",)
 AI02_TYPE_IDS = ("2", "3")
-type_ids = AI01_TYPE_IDS  # 兼容原有按包取 type_ids 的写法
+type_ids = AI01_TYPE_IDS
 
 AI01_RULES = RatingRules(
     sales_breaks=((0.3, "卓越"), (0.5, "良好"), (0.9, "一般且有待提升"), (1.0, "有待提升")),

@@ -1,16 +1,12 @@
 """随销月度评语的数据契约（无表头 TSV，4 列）。
 
-自 ai_comment_suixiao 的 ``prompts/base_template/base_qa_io.py`` 与
-``prompts/sx01/prompt.py`` 迁入，行为对齐：
-
 * 输入 4 列：工号 / 职级 / 星级 / 产能标签；
 * ``skill_tag`` 由星级与产能标签拼出，喂给用户提示词；
 * 输出 4 列：工号 / 星级 / 产能 / 评语（下游按位置解析，顺序不可调整）；
 * 评语列是模型返回的 ``performance_review_comments`` 纯文本，不是三段式 JSON。
 
-模型结果的宽松解析沿用 ``tools/utils.py::json_output_format`` 的口径
-（剥思考段、剥 ```json 代码块、中文引号归一、值内多余引号清洗），
-解析失败降级为空串而不是抛异常，保证批次能写出结构完整的行。
+模型结果的宽松解析口径（剥思考段、剥 ```json 代码块、中文引号归一、值内
+多余引号清洗），解析失败降级为空串而不是抛异常，保证批次能写出结构完整的行。
 """
 
 from __future__ import annotations
@@ -86,6 +82,6 @@ def extract_comment_payload(ori_input: str) -> dict:
 
 
 def _strip_inner_quotes(content: str) -> str:
-    """清理字符串值内部多余的引号（迁移自 tools/utils.py::load_json 第三轮）。"""
+    """清理字符串值内部多余的引号。"""
     return re.sub(r':\s*"(.*)"\s*(?=,|\n)',
                   lambda matched: matched.group(1).replace('"', ""), content)
