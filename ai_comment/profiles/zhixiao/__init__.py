@@ -36,7 +36,7 @@ file_inner_time_str = day_based_inner_time_str
 
 # 差异补丁：只写与平台公共默认 / dataclass 中性兜底不同的项
 SETTING_DEFAULTS = {
-    "update_hour": 17,
+    "update_hour": 19,
     "type_ids": frozenset({PROMPT_KEY}),
     "input_prefix": "F09276",
     "output_prefix_csv": "WA0314",

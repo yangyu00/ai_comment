@@ -26,7 +26,7 @@ def prompt_key(values: list) -> str:
 # 差异补丁：只写与 PLATFORM_SETTING_DEFAULTS / dataclass 中性兜底不同的项，
 # 仍可被同名 AC_* 环境变量覆盖
 SETTING_DEFAULTS = {
-    "update_hour": 17,
+    "update_hour": 19,
     "update_minute": 55,
     "type_ids": DEFAULT_TYPE_IDS,
     "input_prefix": "F09219",
