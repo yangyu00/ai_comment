@@ -1,8 +1,11 @@
 """阶段 0：等待触发时间后拉取远端输入文件（原子下载）。
 
 同步 paramiko 调用统一放到线程池；连接与信道均有超时，不会无限挂起。
-异常分型：``SftpConnectionError`` 属配置/环境类故障，立即上抛不轮询；
-``RemoteNotReadyError``（IOError）才是「上游文件未就绪」，按预算重试。
+异常分型：``SftpConnectionError`` 属认证/参数/信道类故障，立即上抛不轮询；
+``RemoteNotReadyError``（IOError）才是「上游文件未就绪或连接暂时不可用」，按预算重试。
+
+``FETCH_DEADLINE`` 由 CLI 按「等待触发 + 轮询 + 单次 IO 上界」算出并下发，
+取数在截止前主动收尾，不会在最后一次重试前被外层 ``asyncio.wait_for`` 掐断。
 """
 
 from __future__ import annotations
@@ -43,14 +46,25 @@ async def sftp_get(config):
     retry_times = config["RETRY_TIMES"]
     remote_path = config["REMOTE_INPUT_PATH"]
     local_path = config["INPUT_PATH"]
+    deadline = config.get("FETCH_DEADLINE")
+
+    def _bounded_sleep(seconds: float) -> float:
+        """按批次截止裁剪休眠，返回实际可休眠秒数。"""
+        if deadline is None:
+            return seconds
+        return min(seconds, (deadline - datetime.now()).total_seconds())
 
     for attempt in range(1, retry_times + 1):
+        if deadline is not None and datetime.now() >= deadline:
+            raise SftpFetchError(
+                f"取数已达批次截止时间 {deadline:%Y-%m-%d %H:%M:%S}，主动停止轮询")
         now = datetime.now()
         if now < trigger_time:
-            wait_seconds = (trigger_time - now).total_seconds()
+            wait_seconds = _bounded_sleep((trigger_time - now).total_seconds())
             logger.info("早于 %s, sftp_get 将休眠 %.0f 秒",
-                        trigger_time.strftime("%Y-%m-%d %H:%M:%S"), wait_seconds)
-            await asyncio.sleep(wait_seconds)
+                        trigger_time.strftime("%Y-%m-%d %H:%M:%S"), max(0, wait_seconds))
+            if wait_seconds > 0:
+                await asyncio.sleep(wait_seconds)
 
         if not _input_ready(local_path):
             logger.info("待处理文件未存在本地，尝试从远端拉取，远端路径: %s", remote_path)
@@ -69,7 +83,9 @@ async def sftp_get(config):
             return
 
         if attempt < retry_times:
-            logger.warning("文件拉取失败，等待 %s 秒后重试...", interval_seconds)
-            await asyncio.sleep(interval_seconds)
+            wait_seconds = _bounded_sleep(interval_seconds)
+            logger.warning("文件拉取失败，等待 %s 秒后重试...", max(0, wait_seconds))
+            if wait_seconds > 0:
+                await asyncio.sleep(wait_seconds)
 
     raise SftpFetchError(f"远端输入文件在 {retry_times} 次轮询后仍不可用: {remote_path}")

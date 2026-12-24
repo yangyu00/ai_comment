@@ -3,10 +3,14 @@
 超时常量独立于环境变量，避免新增配置键；连接挂起不会吃满常驻批次的超期兜底。
 异常分型是本模块的关键契约：
 
-* ``SftpConnectionError``：连接 / 认证 / 信道类故障，轮询上游文件不会自愈，
+* ``SftpConnectionError``：认证 / 参数 / 信道类故障，轮询不会自愈，
   由流水线立即上抛（CLI 归为退出码 2）；
-* ``RemoteNotReadyError``（IOError 子类）：远端输入尚未就绪或传输中断，
-  由 ``pipeline/fetch.py`` 按 ``AC_INTERVAL_SECONDS`` 轮询重试。
+* ``RemoteNotReadyError``（IOError 子类）：远端输入尚未就绪、连接暂时不可用
+  或传输中断，由 ``pipeline/fetch.py`` / ``pipeline/upload.py`` 按各自预算重试。
+
+``connect()`` 不再把 DNS 抖动、连接被拒、超时等可自愈故障一律打成
+``SftpConnectionError``，否则整条业务线会被监督循环反复重启重连，
+而不是平稳轮询。
 
 回传与本地原子写同口径：先 put 到带 PID 的 ``.part``，取消检查通过后才
 rename 成正式远端文件名，避免超时取消的残留线程留下半截文件被下游定长解析。
@@ -27,7 +31,21 @@ class SftpConnectionError(RuntimeError):
 
 
 class RemoteNotReadyError(IOError):
-    """远端输入文件尚未就绪或本次下载中断，可重试。"""
+    """远端输入文件尚未就绪、连接暂时不可用或传输中断，可重试。"""
+
+
+# 认证 / 参数类异常不会因轮询而自愈；其余连接故障按可重试处理
+_NON_RETRYABLE_EXC_NAMES = frozenset({
+    "AuthenticationException", "BadAuthenticationType", "PartialAuthentication",
+    "PasswordRequiredException", "BadHostKeyException",
+})
+
+
+def _classify_connect_error(exc: Exception):
+    """把 paramiko.connect 的异常映射到快速失败 / 可重试两类。"""
+    if isinstance(exc, (ValueError, TypeError)) or type(exc).__name__ in _NON_RETRYABLE_EXC_NAMES:
+        return SftpConnectionError(f"SFTP 连接或认证失败: {exc}")
+    return RemoteNotReadyError(f"SFTP 连接暂不可用（可重试）: {exc}")
 
 
 def connect(config):
@@ -45,7 +63,7 @@ def connect(config):
         )
     except Exception as exc:
         ssh.close()
-        raise SftpConnectionError(f"SFTP 连接或认证失败: {exc}") from exc
+        raise _classify_connect_error(exc) from exc
     return ssh
 
 
@@ -83,7 +101,15 @@ def upload(ssh, local_path: str, remote_path: str, cancel_check=None) -> bool:
     part = f"{remote_path}.{os.getpid()}.part"
     sftp = _open_sftp(ssh)
     try:
-        sftp.put(local_path, part)
+        try:
+            sftp.put(local_path, part)
+        except IOError:
+            # 中断的 .part 不冒充正式文件，也不占用下次重试的远端名
+            try:
+                sftp.remove(part)
+            except IOError:
+                pass
+            raise
         if cancel_check is not None and cancel_check():
             try:
                 sftp.remove(part)

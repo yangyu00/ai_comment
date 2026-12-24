@@ -11,11 +11,12 @@ from unittest.mock import patch
 
 from ai_comment import cli
 from ai_comment.clients import sftp_client
+from ai_comment.config.defaults import PLATFORM_SETTING_DEFAULTS
 from ai_comment.config.settings import Settings
 from ai_comment.contract.text_comment_output import TextCommentOutput
 from ai_comment.pipeline import atomic_io, fetch, upload
 from ai_comment.pipeline.generate import PipelineResultError, ai_comment
-from ai_comment.profiles import PLATFORM_SETTING_DEFAULTS, PROFILE_NAMES, get_profile
+from ai_comment.profiles import PROFILE_NAMES, get_profile
 from ai_comment.profiles.suixiao.contract import SxQaOutput
 from ai_comment.profiles.zhixiao.contract import ZxQaOutput
 

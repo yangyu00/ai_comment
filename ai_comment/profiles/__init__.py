@@ -13,10 +13,11 @@
 * 输入 / 输出后缀（csv / AVL）；
 * 一组**差异补丁** ``SETTING_DEFAULTS``（只写与平台公共默认不同的项）。
 
-平台公共默认集中在 ``PLATFORM_SETTING_DEFAULTS``（本文件），业务线只声明差异，
-``Settings.from_env`` 按「dataclass 中性兜底 → 平台公共默认 → 业务差异补丁 →
-同名 AC_* 环境变量」逐层合并。dataclass 字段本身只是最底层的中性兜底，
-不含任何业务线专属值。
+平台公共默认集中在 ``config/defaults.py`` 的 ``PLATFORM_SETTING_DEFAULTS``，
+业务线只声明差异，``Settings.from_env`` 按「dataclass 中性兜底 → 平台公共默认
+→ 业务差异补丁 → 同名 AC_* 环境变量」逐层合并。dataclass 字段本身只是最底层的
+中性兜底，不含任何业务线专属值。这样 ``profiles`` 不反向依赖 ``config``，
+平台默认值也不再寄居在业务线包里。
 
 ``Profile`` 只描述上述四项差异，不承载任何 IO。config / clients / pipeline /
 runtime 各层不含任何业务线专属契约或提示词，``Settings`` 把当前 Profile 投影进
@@ -37,23 +38,9 @@ from typing import Callable, Mapping
 from ai_comment.prompts.registry import PromptRegistry
 
 __all__ = ["Profile", "PROFILE_NAMES", "DEFAULT_PROFILE", "get_profile",
-           "day_based_inner_time_str", "PLATFORM_SETTING_DEFAULTS"]
+           "day_based_inner_time_str"]
 
 DEFAULT_PROFILE = "frontline"
-
-# 平台级公共默认：三条业务线一致的项只在此定义一次。
-# 业务线的 SETTING_DEFAULTS 只写与这里不同的项（差异补丁），不再整表复制。
-PLATFORM_SETTING_DEFAULTS: Mapping = {
-    "update_second": 0,
-    "update_day_of_month": None,
-    "delay_second": 300,
-    "batch_size": 12,
-    "file_main_suffix": "csv",
-    "input_suffix": "",
-    "output_suffix": "",
-    "interval_seconds": 600,
-    "retry_times": 120,
-}
 
 
 def day_based_inner_time_str(trigger_time: datetime) -> str:
@@ -75,6 +62,8 @@ class Profile:
     prompt_key: Callable[[list], str]
     file_inner_time_str: Callable[[datetime], str]
     setting_defaults: Mapping = field(default_factory=dict)
+    # 输入列数契约：由读取层统一校验，0 表示不校验（不推荐）
+    input_column_count: int = 0
 
 
 def _build_frontline() -> Profile:

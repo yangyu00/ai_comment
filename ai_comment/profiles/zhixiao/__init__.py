@@ -18,7 +18,7 @@ from ai_comment.prompts.base import PromptPackage
 from ai_comment.prompts.registry import PromptRegistry
 
 from .. import Profile, day_based_inner_time_str
-from .contract import ZxQaInput, ZxQaOutput
+from .contract import ZX_INPUT_FIELDS, ZxQaInput, ZxQaOutput
 from .text import ZX_SYS_PROMPT, ZX_USER_PROMPT_TEMPLATE
 
 PROFILE_NAME = "zhixiao"
@@ -63,4 +63,5 @@ def build_profile() -> Profile:
         prompt_key=prompt_key,
         file_inner_time_str=file_inner_time_str,
         setting_defaults=SETTING_DEFAULTS,
+        input_column_count=len(ZX_INPUT_FIELDS),
     )

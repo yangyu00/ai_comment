@@ -19,7 +19,7 @@ from ai_comment.prompts.base import PromptPackage
 from ai_comment.prompts.registry import PromptRegistry
 
 from .. import Profile
-from .contract import SxQaInput, SxQaOutput
+from .contract import SX_INPUT_FIELDS, SxQaInput, SxQaOutput
 from .text import SX_SYS_PROMPT, SX_USER_PROMPT_TEMPLATE
 
 PROFILE_NAME = "suixiao"
@@ -67,4 +67,5 @@ def build_profile() -> Profile:
         prompt_key=prompt_key,
         file_inner_time_str=file_inner_time_str,
         setting_defaults=SETTING_DEFAULTS,
+        input_column_count=len(SX_INPUT_FIELDS),
     )

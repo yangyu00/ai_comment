@@ -2,6 +2,8 @@
 
 - 配置由流水线的 transport_config 显式注入；
 - 整个批次复用一个 aiohttp ClientSession（连接池）；
+- 并发度由 MODEL_CONCURRENCY 单独限流，与分块行数 BATCH_SIZE 解耦，
+  避免调大分块就无上限地冲击模型服务；
 - 超时 / 网络异常按 AC_MODEL_MAX_RETRIES 退避重试，耗尽或返回结构异常降级为空串；
 - aiohttp 惰性导入：全离线回归测试不需要安装第三方网络栈。
 """
@@ -21,6 +23,9 @@ class ModelClient:
     def __init__(self, config: dict):
         self._config = config
         self._session = None
+        # 限流放在客户端内部，async_llm_batch_queries 的签名保持不变，
+        # 离线测试注入的假模型客户端不受影响。
+        self._semaphore = asyncio.Semaphore(max(1, int(config["MODEL_CONCURRENCY"])))
 
     async def _ensure_session(self):
         if self._session is None:
@@ -48,12 +53,13 @@ class ModelClient:
 
         for attempt in range(1, max_retries + 1):
             try:
-                session = await self._ensure_session()
-                async with session.post(
-                    self._config["BASE_URL"], json=post_data, headers=headers
-                ) as response:
-                    response.raise_for_status()
-                    payload = await response.json()
+                async with self._semaphore:
+                    session = await self._ensure_session()
+                    async with session.post(
+                        self._config["BASE_URL"], json=post_data, headers=headers
+                    ) as response:
+                        response.raise_for_status()
+                        payload = await response.json()
                 return payload["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 logger.error("模型返回结构异常（第 %d 次）: %s", attempt, exc)

@@ -1,8 +1,8 @@
 """集中配置：平台默认值、路径工厂与任务配置投影。
 
 - ``Settings`` 的字段默认值只是**平台中性兜底**（不含任何业务线专属值）；
-  平台公共默认由 ``profiles.PLATFORM_SETTING_DEFAULTS`` 单源给出，命名、调度、
-  轮询、身份标识等业务差异由 ``profiles/<name>/`` 的 ``SETTING_DEFAULTS`` 差异补丁
+  平台公共默认由 ``config/defaults.py`` 的 ``PLATFORM_SETTING_DEFAULTS`` 单源给出，
+  命名、调度、轮询、身份标识等业务差异由 ``profiles/<name>/`` 的 ``SETTING_DEFAULTS`` 差异补丁
   给出，``from_env()`` 逐层合并，同名 ``AC_*`` 仍为最高优先级。
 - ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
   默认值由 ``dataclasses.fields()`` 派生，声明表不重复写默认值。
@@ -21,8 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Mapping, Optional
 
-from ai_comment.profiles import (DEFAULT_PROFILE, PLATFORM_SETTING_DEFAULTS,
-                                 PROFILE_NAMES, get_profile)
+from .defaults import PLATFORM_SETTING_DEFAULTS
+from ai_comment.profiles import DEFAULT_PROFILE, PROFILE_NAMES, get_profile
 
 PROJECT_ROOT = Path.cwd()
 
@@ -78,6 +78,16 @@ class Settings:
     remote_output_dir: str = ""
     interval_seconds: int = 600
     retry_times: int = 120
+
+    # 回传侧独立的重试预算（与取数预算解耦，避免一次网络抖动就人工介入）
+    upload_retry_times: int = 3
+    upload_interval_seconds: int = 60
+
+    # 模型侧并发上限：与分块行数解耦，避免调大 batch_size 压垮模型服务
+    model_concurrency: int = 12
+
+    # 月度业务线启动时检测「本窗口已过触发时刻但产物缺失」并立即补跑一次
+    catch_up_on_start: bool = True
 
     # 保留期清理
     retention_days: int = 30
@@ -144,6 +154,10 @@ class Settings:
             "BATCH_SIZE": self.batch_size,
             "INTERVAL_SECONDS": self.interval_seconds,
             "RETRY_TIMES": self.retry_times,
+            "UPLOAD_RETRY_TIMES": self.upload_retry_times,
+            "UPLOAD_INTERVAL_SECONDS": self.upload_interval_seconds,
+            "MODEL_CONCURRENCY": self.model_concurrency,
+            "EXPECTED_INPUT_COLUMNS": profile.input_column_count,
             "INPUT_PATH": str(self.input_path(trigger_time)),
             "OUTPUT_PATH": str(self.output_path(trigger_time)),
             "REMOTE_INPUT_PATH": self.remote_input_path(trigger_time),
@@ -203,8 +217,10 @@ class Settings:
         defaults = {**_SETTINGS_DEFAULTS, **PLATFORM_SETTING_DEFAULTS,
                     **profile_obj.setting_defaults}
 
+        # profile 由下面的 profile_name 统一解析（含 AC_PROFILE 兜底），
+        # 不走 _read_env，避免读一遍又被立刻覆盖。
         values = {spec.attr: _read_env(e, spec, defaults[spec.attr])
-                  for spec in _SETTINGS_FIELDS}
+                  for spec in _SETTINGS_FIELDS if spec.attr != "profile"}
         model_values = {spec.attr: _read_env(e, spec, _MODEL_DEFAULTS[spec.attr])
                         for spec in _MODEL_FIELDS}
         sftp_values = {spec.attr: _read_env(e, spec, _SFTP_DEFAULTS[spec.attr])
@@ -263,6 +279,12 @@ class Settings:
             raise ConfigurationError("AC_INTERVAL_SECONDS 必须大于 0")
         if self.retry_times < 0:
             raise ConfigurationError("AC_RETRY_TIMES 不能为负")
+        if self.upload_retry_times < 1:
+            raise ConfigurationError("AC_UPLOAD_RETRY_TIMES 必须大于等于 1")
+        if self.upload_interval_seconds <= 0:
+            raise ConfigurationError("AC_UPLOAD_INTERVAL_SECONDS 必须大于 0")
+        if self.model_concurrency < 1:
+            raise ConfigurationError("AC_MODEL_CONCURRENCY 必须大于等于 1")
         if self.retention_days < 1:
             raise ConfigurationError("AC_RETENTION_DAYS 必须大于等于 1")
         if self.model.timeout_seconds <= 0:
@@ -304,6 +326,10 @@ _SETTINGS_FIELDS = (
     _EnvSpec("remote_output_dir", "AC_REMOTE_OUTPUT_DIR"),
     _EnvSpec("interval_seconds", "AC_INTERVAL_SECONDS", "int"),
     _EnvSpec("retry_times", "AC_RETRY_TIMES", "int"),
+    _EnvSpec("upload_retry_times", "AC_UPLOAD_RETRY_TIMES", "int"),
+    _EnvSpec("upload_interval_seconds", "AC_UPLOAD_INTERVAL_SECONDS", "int"),
+    _EnvSpec("model_concurrency", "AC_MODEL_CONCURRENCY", "int"),
+    _EnvSpec("catch_up_on_start", "AC_CATCH_UP_ON_START", "bool"),
     _EnvSpec("retention_days", "AC_RETENTION_DAYS", "int"),
     _EnvSpec("retention_dry_run", "AC_RETENTION_DRY_RUN", "bool"),
     _EnvSpec("max_empty_comment_ratio", "AC_MAX_EMPTY_COMMENT_RATIO", "float"),

@@ -11,6 +11,7 @@ ai01 / ai02 提示词、20 列契约与三段式渲染由本目录持有；平�
 from __future__ import annotations
 
 from .. import Profile, day_based_inner_time_str
+from .columns import OUTPUT_FIELDS
 from .prompts import AI01_TYPE_IDS, AI02_TYPE_IDS, prompt_registry
 
 PROFILE_NAME = "frontline"
@@ -43,4 +44,5 @@ def build_profile() -> Profile:
         prompt_key=prompt_key,
         file_inner_time_str=day_based_inner_time_str,
         setting_defaults=SETTING_DEFAULTS,
+        input_column_count=len(OUTPUT_FIELDS),
     )

@@ -144,7 +144,11 @@ class ZhixiaoPromptTest(unittest.TestCase):
         from ai_comment.profiles.zhixiao.text import ZX_SYS_PROMPT
         self.assertEqual(self.pkg.sys_prompt, ZX_SYS_PROMPT)
         self.assertIn("中国移动公司的管理人员", self.pkg.sys_prompt)
-        self.assertIn("强外拓型人员", self.pkg.sys_prompt)
+        # 准则措辞必须与真实 AVL 取值一致，不能写「高中低三档」「强外拓型人员」
+        for value in ("高产能人员", "低产能人员", "强外拓型", "潜力型", "波动型", "边缘型"):
+            with self.subTest(value=value):
+                self.assertIn(value, self.pkg.sys_prompt)
+        self.assertNotIn("分高中低三档", self.pkg.sys_prompt)
         self.assertEqual(set(self.pkg.prompt_args), {"cn_type", "wt_type"})
 
     def test_user_prompt_renders_capacity_and_portrait(self):

@@ -1,4 +1,9 @@
-"""阶段 2：校验结果文件存在且非空后原子回传。"""
+"""阶段 2：校验结果文件存在且非空后原子回传。
+
+与取数侧对称：认证 / 信道类故障快速失败，连接暂不可用与传输中断按
+``UPLOAD_RETRY_TIMES`` / ``UPLOAD_INTERVAL_SECONDS`` 预算重试。
+批次已取消（``cancel_event`` 置位）不重试、不落正式远端名。
+"""
 
 from __future__ import annotations
 
@@ -36,10 +41,33 @@ async def sftp_put(config):
 
     if not os.path.exists(local_path) or os.path.getsize(local_path) == 0:
         raise SftpUploadError(f"本地结果文件不存在或为空，拒绝回传: {local_path}")
-    try:
-        uploaded = await asyncio.to_thread(_upload_once, config, local_path, remote_path)
-    except Exception as exc:
-        raise SftpUploadError(f"SFTP 回传失败: {exc}") from exc
-    if not uploaded:
-        raise SftpUploadError("批次已取消，未执行正式回传")
-    logger.info("传输 %s 完成", local_path)
+
+    retries = int(config["UPLOAD_RETRY_TIMES"])
+    interval = float(config["UPLOAD_INTERVAL_SECONDS"])
+    last_error: Exception | None = None
+
+    for attempt in range(1, retries + 1):
+        if is_cancelled(config):
+            raise SftpUploadError("批次已取消，未执行正式回传")
+        try:
+            uploaded = await asyncio.to_thread(_upload_once, config, local_path, remote_path)
+        except sftp_client.SftpConnectionError as exc:
+            # 认证 / 信道类故障重试无法自愈，立即上抛（CLI 归为退出码 2）
+            raise SftpUploadError(f"SFTP 认证/信道类故障，回传无法自愈: {exc}") from exc
+        except IOError as exc:
+            last_error = exc
+            logger.warning("SFTP 回传暂不可用（第 %d/%d 次）: %s", attempt, retries, exc)
+        except Exception as exc:
+            raise SftpUploadError(f"SFTP 回传失败: {exc}") from exc
+        else:
+            if uploaded:
+                logger.info("传输 %s 完成", local_path)
+                return
+            # _upload_once 返回 False 只可能是取消命中，不重试
+            raise SftpUploadError("批次已取消，未执行正式回传")
+
+        if attempt < retries:
+            await asyncio.sleep(interval)
+
+    raise SftpUploadError(
+        f"SFTP 回传在 {retries} 次重试后仍失败: {last_error}")

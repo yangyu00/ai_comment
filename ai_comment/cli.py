@@ -10,21 +10,26 @@
 进程内 asyncio.Lock 与跨进程 fcntl 锁都按业务线隔离，三条互不阻塞；
 每条线再由 `_supervise_profile` 单独监督，异常只重启该线，不连累其它业务线。
 
-退出码：0 成功；2 配置/连接错误（含非法日期与参数错）；3 运行/启动失败（带完整异常日志）。
+常驻进入调度循环前，月度业务线由 `_catch_up_if_missed()` 检测「本窗口刚过触发
+时刻且产物缺失」并补跑一次，补跑与定时唤起共用 `_run_batch_cycle()` 的锁与预算。
+
+退出码：0 成功；2 配置/连接错误（含非法日期与参数错，沿 BatchFailedError.cause /
+__cause__ 链识别被包装的根因）；3 运行/启动失败（带完整异常日志）。
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import calendar
 import logging
-import os
 import sys
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from .clients.sftp_client import SftpConnectionError
+from .clients.sftp_client import (AUTH_TIMEOUT, BANNER_TIMEOUT, CHANNEL_TIMEOUT,
+                                  CONNECT_TIMEOUT, SftpConnectionError)
 from .config.env import apply_env_file
 from .config.settings import ConfigurationError, Settings, resolve_profiles
 from .runtime import lock as file_lock
@@ -38,9 +43,30 @@ TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 
 FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
 
+# 单次 SFTP 尝试的 IO 上界（秒），由 clients/sftp_client.py 的固定超时常量派生。
+# 计入超期预算，避免只算轮询间隔、把 IO 耗时漏在预算之外。
+SFTP_ATTEMPT_IO_OVERHEAD = (CONNECT_TIMEOUT + BANNER_TIMEOUT
+                            + AUTH_TIMEOUT + CHANNEL_TIMEOUT)
+
+
+def compute_upload_reserve(settings: Settings) -> float:
+    """回传侧重试预算（秒），从批次总预算里预留出来。"""
+    return settings.upload_retry_times * (
+        settings.upload_interval_seconds + SFTP_ATTEMPT_IO_OVERHEAD)
+
+
+def compute_batch_budget(settings: Settings) -> float:
+    """常驻批次总预算：等待触发 + 取数（轮询 + IO）+ 回传（重试 + IO）+ 余量。"""
+    fetch_budget = (settings.delay_second
+                    + settings.retry_times * (settings.interval_seconds + SFTP_ATTEMPT_IO_OVERHEAD))
+    return fetch_budget + compute_upload_reserve(settings) + FINISH_MARGIN_SECONDS
+
 # 单条业务线异常后的重启退避（秒），上限 60s
 SUPERVISOR_BACKOFF_SECONDS = 1
 SUPERVISOR_MAX_BACKOFF_SECONDS = 60
+
+# 月度窗口「错过即补跑」的最大迟到时长；超过则认为是旧窗口，不自动补跑
+CATCH_UP_MAX_LATE_SECONDS = 3 * 24 * 3600
 
 # 进程内批次互斥按业务线隔离：三条业务线可并行，同一业务线不重叠
 _SCHEDULE_LOCKS: dict[str, asyncio.Lock] = {}
@@ -94,7 +120,8 @@ def parse_trigger_date(raw: str) -> datetime:
 
 
 def _task_pipeline(settings: Settings, trigger_time: datetime,
-                   cancel_event: threading.Event | None = None):
+                   cancel_event: threading.Event | None = None,
+                   fetch_deadline: datetime | None = None):
     from ai_comment.pipeline.fetch import sftp_get
     from ai_comment.pipeline.generate import ai_comment
     from ai_comment.pipeline.upload import sftp_put
@@ -103,6 +130,9 @@ def _task_pipeline(settings: Settings, trigger_time: datetime,
     if cancel_event is not None:
         # 批次被 wait_for 取消后，to_thread 里尚未启动的同步 IO 不再开工
         cfg["CANCEL_EVENT"] = cancel_event
+    if fetch_deadline is not None:
+        # 取数在截止前主动收尾，给回传重试与清理留足余量
+        cfg["FETCH_DEADLINE"] = fetch_deadline
     return [
         (sftp_get, (cfg,), {}),
         (ai_comment, (cfg,), {}),
@@ -130,46 +160,82 @@ async def run_pipeline(settings: Settings, trigger_time: datetime, spec: int = 0
             await asyncio.to_thread(file_lock.release, fd)
 
 
-async def run_scheduled(settings: Settings) -> None:
-    """单条业务线的常驻调度：进程内 + 跨进程互斥、每批次清理、超期兜底。"""
+async def _run_batch_cycle(settings: Settings) -> None:
+    """单条业务线的一次常驻批次：进程内 + 跨进程互斥、每批次清理、超期兜底。
 
-    async def _cycle():
-        lock = _lock_for(settings.profile)
-        if lock.locked():
-            logger.error("[%s] 上一批次尚未结束，跳过本次调度（避免批次重叠与重复回传）",
+    提为模块级函数，供 schedule_at 唤起与启动时补跑共用同一套锁与预算。
+    """
+    lock = _lock_for(settings.profile)
+    if lock.locked():
+        logger.error("[%s] 上一批次尚未结束，跳过本次调度（避免批次重叠与重复回传）",
+                     settings.profile)
+        return
+    async with lock:
+        fd = await asyncio.to_thread(file_lock.acquire, settings.lock_path())
+        if fd is None:
+            logger.error("[%s] 另一实例持有批次锁，跳过本次调度（避免重复回传）",
                          settings.profile)
             return
-        async with lock:
-            fd = await asyncio.to_thread(file_lock.acquire, settings.lock_path())
-            if fd is None:
-                logger.error("[%s] 另一实例持有批次锁，跳过本次调度（避免重复回传）",
-                             settings.profile)
-                return
-            if fd is file_lock.UNSUPPORTED:
-                logger.warning("[%s] 无跨进程锁，本次调度仅由进程内 asyncio.Lock 保护",
-                               settings.profile)
-            cancel_event = threading.Event()
+        if fd is file_lock.UNSUPPORTED:
+            logger.warning("[%s] 无跨进程锁，本次调度仅由进程内 asyncio.Lock 保护",
+                           settings.profile)
+        cancel_event = threading.Event()
+        try:
+            trigger_time = settings.trigger_time(datetime.now())
+            # 上限 = 等待触发 + 取数轮询/IO + 回传重试/IO + 余量，
+            # 且给下一次唤起留出空档；月度线按最短月 28 天计，不被 24h 掐断。
+            max_seconds = min(compute_batch_budget(settings),
+                              settings.schedule_cycle_seconds() - FINISH_MARGIN_SECONDS)
+            fetch_limit = max(0.0, max_seconds - compute_upload_reserve(settings)
+                              - FINISH_MARGIN_SECONDS)
+            fetch_deadline = datetime.now() + timedelta(seconds=fetch_limit)
+            scheduler = SequentialTaskScheduler()
+            scheduler.create_batch(
+                tasks=_task_pipeline(settings, trigger_time, cancel_event, fetch_deadline),
+                trigger_time=trigger_time,
+            )
+            await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
+        finally:
+            cancel_event.set()  # 阻止残留线程再启动 SFTP IO / 落正式远端名
             try:
-                trigger_time = settings.trigger_time(datetime.now())
-                scheduler = SequentialTaskScheduler()
-                scheduler.create_batch(
-                    tasks=_task_pipeline(settings, trigger_time, cancel_event),
-                    trigger_time=trigger_time,
-                )
-                # 上限 = 等待触发 + 轮询总时长 + 余量，且给下一次唤起留出空档
-                # 月度业务线的唤起周期是 28 天量级，不能用 24h 掐断其轮询预算
-                budget = (settings.delay_second
-                          + settings.interval_seconds * max(1, settings.retry_times))
-                max_seconds = min(budget + FINISH_MARGIN_SECONDS,
-                                  settings.schedule_cycle_seconds() - FINISH_MARGIN_SECONDS)
-                await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
-            finally:
-                cancel_event.set()  # 阻止残留线程再启动 SFTP IO / 落正式远端名
-                try:
-                    await asyncio.to_thread(cleanup, settings)  # 常驻也每日清理
-                except Exception as exc:
-                    logger.warning("[%s] 常驻清理失败: %s", settings.profile, exc)
-                await asyncio.to_thread(file_lock.release, fd)
+                await asyncio.to_thread(cleanup, settings)  # 常驻也每日清理
+            except Exception as exc:
+                logger.warning("[%s] 常驻清理失败: %s", settings.profile, exc)
+            await asyncio.to_thread(file_lock.release, fd)
+
+
+async def _catch_up_if_missed(settings: Settings, now: datetime | None = None) -> None:
+    """月度业务线：本窗口已过触发时刻但本月产物缺失时，启动时立即补跑一次。
+
+    不引入状态机 / 注册表 / last_run 文件：判据只有「当前时刻」与「本线命名契约
+    对应的本地产物是否存在」，产物由保留期清理按文件内日期回收，下月自动失效。
+    只在窗口刚过 ``CATCH_UP_MAX_LATE_SECONDS`` 内补跑，避免月中重启误跑旧窗口；
+    仅对按月调度的业务线生效，日线由 schedule_at 次日自然唤起，不做补跑。
+    """
+    if settings.update_day_of_month is None or not settings.catch_up_on_start:
+        return
+    now = now or datetime.now()
+    _, last_day = calendar.monthrange(now.year, now.month)
+    due = datetime(now.year, now.month, min(settings.update_day_of_month, last_day),
+                   settings.update_hour, settings.update_minute, settings.update_second)
+    due += timedelta(seconds=settings.delay_second)
+    if now < due or (now - due).total_seconds() > CATCH_UP_MAX_LATE_SECONDS:
+        return
+    expected = settings.output_path(settings.trigger_time(now))
+    if expected.exists() and expected.stat().st_size > 0:
+        return
+    logger.warning(
+        "[%s] 本窗口触发时刻 %s 已过且产物 %s 缺失，启动时立即补跑一次（避免丢整月窗口）",
+        settings.profile, due.strftime("%Y-%m-%d %H:%M:%S"), expected.name)
+    await _run_batch_cycle(settings)
+
+
+async def run_scheduled(settings: Settings) -> None:
+    """单条业务线的常驻调度：先补跑漏掉的月度窗口，再进入 schedule_at 循环。"""
+    await _catch_up_if_missed(settings)
+
+    async def _cycle():
+        await _run_batch_cycle(settings)
 
     decorated = schedule_at(
         hour=settings.update_hour,
@@ -255,6 +321,23 @@ async def run(settings_map: dict[str, Settings], args: argparse.Namespace) -> No
     await run_all_scheduled(settings_map)
 
 
+def _classify_failure(exc: BaseException):
+    """沿 BatchFailedError.cause / __cause__ 链找出配置或连接类根因。
+
+    调度器会把任务异常统一包成 BatchFailedError，SftpUploadError 也会用
+    ``raise ... from`` 包装底层异常；不沿链判定就会把认证失败误报成退出码 3。
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (ConfigurationError, SftpConnectionError)):
+            return current
+        cause = getattr(current, "cause", None) or current.__cause__
+        current = cause if isinstance(cause, BaseException) else None
+    return None
+
+
 def main(argv: list | None = None) -> int:
     args = parse_args(argv)
     configure_logging(args.log_level)
@@ -289,6 +372,10 @@ def main(argv: list | None = None) -> int:
         print(f"配置/连接错误: {exc}", file=sys.stderr)
         return 2
     except Exception as exc:
+        classified = _classify_failure(exc)
+        if classified is not None:
+            print(f"配置/连接错误: {classified}", file=sys.stderr)
+            return 2
         logger.exception("运行失败")
         print(f"运行失败: {exc}", file=sys.stderr)
         return 3

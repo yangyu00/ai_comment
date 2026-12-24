@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from ai_comment.contract.text_comment_output import COMMENT_KEY, TextCommentOutput
+from ai_comment.contract.text_comment_output import TextCommentOutput
 
 # 输入列位置（与 ZxQaInput 的构造参数顺序一致）
 ZX_INPUT_FIELDS: tuple = ("employee_id", "cn_type", "wt_type")

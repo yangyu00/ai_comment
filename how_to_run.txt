@@ -34,7 +34,11 @@ ai_comment 容器运行说明（部署侧交付版）
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD
     AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
   可选项：AC_SFTP_PORT（默认 22，出站）、AC_PROFILES（启用集合，默认三条全启）、
-  AC_MAX_EMPTY_COMMENT_RATIO（默认 0.2）、其余 AC_* 见 .env.full.example。
+  AC_MAX_EMPTY_COMMENT_RATIO（默认 0.2）、
+    AC_UPLOAD_RETRY_TIMES=3 / AC_UPLOAD_INTERVAL_SECONDS=60（回传重试，认证类故障不重试）、
+    AC_MODEL_CONCURRENCY=12（模型并发上限，与分块行数解耦）、
+    AC_CATCH_UP_ON_START=true（月度线窗口刚过触发时刻且本月产物缺失时启动补跑一次），
+  其余 AC_* 见 .env.full.example 与 README 第 4 节。
   优先级：进程环境变量 > .env > 平台公共默认 + 业务线差异补丁 > dataclass 兜底。
   TZ 由 run.sh 的 -e TZ=Asia/Shanghai 注入（可用 TZ 环境变量覆盖），不是 AC_* 键。
 
@@ -126,7 +130,14 @@ ai_comment 容器运行说明（部署侧交付版）
   asyncio.gather 为每条启用业务线各起一个监督循环，各线按自己的调度时刻独立唤起；
   单线异常只重启该线，不影响其它业务线，但**重启后从下一次唤起开始，不自动补跑
   失败批次**，补跑请用 --once；如需告警，在容器编排层监听非零退出与 RestartCount。
+  月度业务线（suixiao）在进入调度循环前另有启动补跑检测：本窗口刚过触发时刻、
+  迟到不超过 3 天、且本月产物缺失时立即跑一次，避免容器重启丢整月窗口；
+  不引入 last_run 文件，AC_CATCH_UP_ON_START=false 可关闭。
   批次内按 sftp_get → ai_comment → sftp_put 顺序执行；同步 IO 走 asyncio.to_thread。
+  常驻批次总预算 = 等待触发 + 取数（轮询间隔 + 单次 IO 上界 30+30+30+60s）+ 回传
+  重试预留 + 300s 余量，且不超过唤起周期减余量；取数拿到软截止 FETCH_DEADLINE，
+  在截止前主动收尾，把剩余时间留给回传重试与清理。回传侧按
+  AC_UPLOAD_RETRY_TIMES / AC_UPLOAD_INTERVAL_SECONDS 重试临时故障。
   无 HTTP 路由、无后台 Web 线程。
   启动后自检：
     ./run.sh check                       # 三条启用业务线各打印一行「配置自检通过」
@@ -167,6 +178,15 @@ ai_comment 容器运行说明（部署侧交付版）
   Q: --profile 报错 / 三条线怎么启？
      A: 常驻不接受 --profile；默认 ./run.sh 即全部，各线并行互不阻塞；
         临时停用某条改 .env 的 AC_PROFILES 后重启容器。
+  Q: 月度线容器重启后会不会丢整个窗口？
+     A: 窗口刚过触发时刻且迟到不超过 3 天、本月产物缺失时，启动即补跑一次；
+        超过 3 天的旧窗口或窗口内失败但进程未重启，仍需 --once 补跑。
+        验证：看启动日志「本窗口触发时刻 … 已过且产物 … 缺失，启动时立即补跑一次」，
+        AC_CATCH_UP_ON_START=false 可关闭。
+  Q: 认证失败为什么有时是退出码 2、有时被调度器包了一层？
+     A: 调度器把任务异常统一包成 BatchFailedError，但 cli._classify_failure()
+        沿 cause / __cause__ 链找出 SftpConnectionError 根因，仍按 2 返回；
+        DNS 抖动、超时、拒连等临时故障归 RemoteNotReadyError，按预算平稳重试。
   Q: 怎么核对 run.sh 真的拼出了 --user / --security-opt / -v / -e TZ？
      A: 用 fake docker（PATH 前置一个把 "$@" 写入捕获文件的脚本）跑
         ./run.sh schedule 与 SECCOMP_OPT=0 ./run.sh，比对捕获的
