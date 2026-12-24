@@ -27,11 +27,13 @@ from ai_comment.prompts.registry import PromptRegistry
 from ai_comment.runtime.retention import cleanup
 
 TRIGGER = datetime(2025, 12, 21)
+# 与 io_samples/zhixiao 样例文件名一致的触发日（图中真实 AVL 的日期）
+SAMPLE_TRIGGER = datetime(2026, 12, 23)
 
-# 与 io_samples/zhixiao 真实形态一致的两行（离线构造）
+# 取自真实 F0927620261223000000.AVL 的 head -10 中两行：3 列，无多余列
 ZX_ROWS = (
-    "zx_a001\t高\t强外拓型\t-\n"
-    "zx_a005\t低\t波动型\t-\n"
+    "c52xy01b\t高产能人员\t强外拓型\n"
+    "b52dn014\t低产能人员\t波动型\n"
 )
 FAKE_COMMENT = "产能处于高档且外拓画像稳定，建议把有效拜访节奏固化为可复制打法。"
 FAKE_LLM_RESULT = json.dumps({"performance_review_comments": FAKE_COMMENT}, ensure_ascii=False)
@@ -146,20 +148,20 @@ class ZhixiaoPromptTest(unittest.TestCase):
         self.assertEqual(set(self.pkg.prompt_args), {"cn_type", "wt_type"})
 
     def test_user_prompt_renders_capacity_and_portrait(self):
-        rendered = self.pkg.get_user_prompt(ZxQaInput("zx_a001", "高", "强外拓型"))
-        self.assertIn("员工产能: 高", rendered)
+        rendered = self.pkg.get_user_prompt(ZxQaInput("c52xy01b", "高产能人员", "强外拓型"))
+        self.assertIn("员工产能: 高产能人员", rendered)
         self.assertIn("员工画像: 强外拓型", rendered)
         self.assertIn("输出评语", rendered)
 
 
 class ZhixiaoContractTest(unittest.TestCase):
     def _output(self):
-        return ZxQaOutput(ZxQaInput("zx_a001", "高", "强外拓型"))
+        return ZxQaOutput(ZxQaInput("c52xy01b", "高产能人员", "强外拓型"))
 
     def test_input_fields_and_extra_columns_ignored(self):
-        inp = ZxQaInput("zx_a001", "高", "强外拓型", "-", "extra")
+        inp = ZxQaInput("c52xy01b", "高产能人员", "强外拓型", "-", "extra")
         self.assertEqual((inp.employee_id, inp.cn_type, inp.wt_type),
-                         ("zx_a001", "高", "强外拓型"))
+                         ("c52xy01b", "高产能人员", "强外拓型"))
         self.assertFalse(hasattr(inp, "skill_tag"))
 
     def test_str_is_four_tab_columns(self):
@@ -167,7 +169,7 @@ class ZhixiaoContractTest(unittest.TestCase):
         out.parse(FAKE_LLM_RESULT)
         parts = str(out).split("\t")
         self.assertEqual(len(parts), 4)
-        self.assertEqual(parts[:3], ["zx_a001", "高", "强外拓型"])
+        self.assertEqual(parts[:3], ["c52xy01b", "高产能人员", "强外拓型"])
         self.assertEqual(parts[3], FAKE_COMMENT)
 
     def test_parse_plain_json(self):
@@ -194,7 +196,7 @@ class ZhixiaoContractTest(unittest.TestCase):
                 self.assertEqual(len(str(out).split("\t")), 4)
 
     def test_null_markers_normalized(self):
-        inp = ZxQaInput("zx_a001", "NULL", "\\N")
+        inp = ZxQaInput("c52xy01b", "NULL", "\\N")
         self.assertEqual(inp.cn_type, "")
         self.assertEqual(inp.wt_type, "")
 
@@ -226,7 +228,7 @@ class ZhixiaoPipelineOfflineTest(unittest.TestCase):
             with result.open(encoding="utf-8", newline="") as file:
                 rows = [r for r in csv.reader(file, delimiter="\t") if r]
             self.assertEqual(len(rows), 2)
-            self.assertEqual(rows[0][:3], ["zx_a001", "高", "强外拓型"])
+            self.assertEqual(rows[0][:3], ["c52xy01b", "高产能人员", "强外拓型"])
             for row in rows:
                 self.assertEqual(len(row), 4)
                 self.assertEqual(row[3], FAKE_COMMENT)
@@ -235,7 +237,7 @@ class ZhixiaoPipelineOfflineTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             s = self._settings(Path(tmp))
             (s.local_input_dir / s.input_filename(TRIGGER)).write_text(
-                "zx_a001\tNULL\t\\N\t-\n", encoding="utf-8")
+                "c52xy01b\tNULL\t\\N\n", encoding="utf-8")
             self._run_spec2(s)
             with (s.local_output_dir / s.output_filename(TRIGGER)).open(encoding="utf-8") as file:
                 row = list(csv.reader(file, delimiter="\t"))[0]
@@ -254,11 +256,11 @@ class ZhixiaoPipelineOfflineTest(unittest.TestCase):
 
 
 class ZhixiaoSampleContractTest(unittest.TestCase):
-    """io_samples/zhixiao 4 列样例的契约与全链路消费。"""
+    """io_samples/zhixiao 真实形态样例（输入 3 列 / 输出 4 列）与全链路消费。"""
 
     ROOT = Path(__file__).resolve().parent.parent
-    SAMPLE_IN = ROOT / "io_samples" / "zhixiao" / "F0927620251221000000.AVL"
-    SAMPLE_OUT = ROOT / "io_samples" / "zhixiao" / "WA031420251221000000.csv"
+    SAMPLE_IN = ROOT / "io_samples" / "zhixiao" / "F0927620261223000000.AVL"
+    SAMPLE_OUT = ROOT / "io_samples" / "zhixiao" / "WA031420261223000000.csv"
 
     @staticmethod
     def _rows(path):
@@ -270,8 +272,8 @@ class ZhixiaoSampleContractTest(unittest.TestCase):
         self.assertEqual(len(rows), 10)
         for row in rows:
             with self.subTest(employee=row[0]):
-                self.assertEqual(len(row), 4)
-                self.assertIn(row[1], {"高", "中", "低"})
+                self.assertEqual(len(row), 3)
+                self.assertIn(row[1], {"高产能人员", "低产能人员"})
                 self.assertIn(row[2], {"强外拓型", "潜力型", "波动型", "边缘型"})
 
     def test_output_sample_is_row_wise_counterpart(self):
@@ -280,7 +282,7 @@ class ZhixiaoSampleContractTest(unittest.TestCase):
         for i, (src, dst) in enumerate(zip(ins, outs)):
             with self.subTest(row=i):
                 self.assertEqual(len(dst), 4)
-                self.assertEqual(dst[:3], src[:3])
+                self.assertEqual(dst[:3], src)
                 self.assertTrue(dst[3])
                 self.assertNotIn("\t", dst[3])
 
@@ -295,11 +297,11 @@ class ZhixiaoSampleContractTest(unittest.TestCase):
                 "AC_LOCAL_INPUT_DIR": str(inbox),
                 "AC_LOCAL_OUTPUT_DIR": str(output),
             })
-            (inbox / s.input_filename(TRIGGER)).write_bytes(self.SAMPLE_IN.read_bytes())
+            (inbox / s.input_filename(SAMPLE_TRIGGER)).write_bytes(self.SAMPLE_IN.read_bytes())
             import ai_comment.pipeline.generate as analyzer
             with patch.object(analyzer, "async_llm_batch_queries", _fake_batch):
-                asyncio.run(run_pipeline(s, TRIGGER, spec=2))
-            result = output / s.output_filename(TRIGGER)
+                asyncio.run(run_pipeline(s, SAMPLE_TRIGGER, spec=2))
+            result = output / s.output_filename(SAMPLE_TRIGGER)
             self.assertTrue(result.exists())
             self.assertFalse(Path(str(result) + ".part").exists())
             rows = self._rows(result)
@@ -307,7 +309,7 @@ class ZhixiaoSampleContractTest(unittest.TestCase):
             for src, dst in zip(self._rows(self.SAMPLE_IN), rows):
                 with self.subTest(employee=src[0]):
                     self.assertEqual(len(dst), 4)
-                    self.assertEqual(dst[:3], src[:3])
+                    self.assertEqual(dst[:3], src)
                     self.assertEqual(dst[3], FAKE_COMMENT)
 
 

@@ -72,7 +72,7 @@ _registry.register(PromptPackage(
 def build_profile() -> Profile:
     return Profile(
         name=PROFILE_NAME,
-        description="每日直销人员总结评语（F09276.AVL → WA0314.csv，4 列）",
+        description="每日直销人员总结评语（F09276.AVL → WA0314.csv，输入 3 列 / 输出 4 列）",
         prompt_registry=_registry,
         prompt_key=prompt_key,
         file_inner_time_str=file_inner_time_str,
