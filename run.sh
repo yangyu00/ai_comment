@@ -1,33 +1,26 @@
 #!/usr/bin/env bash
-# 用挂载整个项目的方式运行 ai_comment 容器。
-# 默认后台（DETACH=1）拉起常驻调度，同时运行全部启用业务线，不占用当前终端；
-# 显式 DETACH=0 可回到前台；详细用法见 how_to_run.txt。
-#
-# 容器命名：常驻调度用固定名，一次性任务用独立名（可在常驻运行时补跑）。
-# 针对「启动秒退后日志随容器被删」的处理：
-#   * 常驻容器固定 --name ai_comment
-#   * 后台模式不加 --rm：秒退时保留容器，docker logs 可随时查
-#   * 启动后自检一次；若已退出，自动打印日志、归档到 output/run.log、失败则保留现场
-#   * 新增 logs / stop 子命令；stop 会先归档日志再删除常驻容器
-#   * 再次启动常驻调度时，若发现上次退出的容器，先归档其日志再清理，不挡重启
+# ai_comment 部署侧运行器（事实源：yangyu00/ai_comment master 的 codeload 包体）
+# 运行时五件套全部落在 DOCKER_ARGS 公共段：后台 / 前台 / 一次性任务均生效。
 set -euo pipefail
 
-IMAGE="${IMAGE:-ai_comment:runtime}"
+IMAGE="${IMAGE:-ai_comment:runtime-selfcontained}"
 CONTAINER_NAME="${CONTAINER_NAME:-ai_comment}"
-# 常驻容器用固定名；一次性任务用独立名，可在常驻调度运行时并行补跑
 ACTIVE_CONTAINER_NAME="$CONTAINER_NAME"
+# 与两条镜像路径的 WorkingDir 一致（标准 Dockerfile 与归档 config 均为 /app）
+WORKING_DIR="${WORKING_DIR:-/app}"
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="${PROJECT_ROOT_OVERRIDE:-${PROJECT_ROOT}}"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
-# 日志落在挂载卷里，容器删掉也还在；output/ 已被 .gitignore 忽略，清理只命中命名契约产物与 .part/.tmp 残留
+# seccomp：默认放开系统调用过滤；0=不传 --security-opt；其它值=自定义 profile
+SECCOMP_OPT="${SECCOMP_OPT:-unconfined}"
+TZ_VALUE="${TZ:-Asia/Shanghai}"
 LOG_FILE="${AC_RUN_LOG:-${PROJECT_ROOT}/output/run.log}"
 RUN_LOG_MAX_BYTES="${RUN_LOG_MAX_BYTES:-20971520}"   # 20 MiB
 DOCKER_LOG_LIMIT="${DOCKER_LOG_LIMIT:-1}"
 DOCKER_LOG_MAX_SIZE="${DOCKER_LOG_MAX_SIZE:-10m}"
 DOCKER_LOG_MAX_FILE="${DOCKER_LOG_MAX_FILE:-3}"
-# 长驻进程意外退出后自动拉起；一次性任务不用
 RESTART_POLICY="${RESTART_POLICY:-unless-stopped}"
-# 后台启动后等待几秒做「秒退检测」，0 表示关闭自检
 STARTUP_CHECK_SECONDS="${STARTUP_CHECK_SECONDS:-3}"
 
 if ! [[ "$STARTUP_CHECK_SECONDS" =~ ^[0-9]+$ ]]; then
@@ -35,18 +28,40 @@ if ! [[ "$STARTUP_CHECK_SECONDS" =~ ^[0-9]+$ ]]; then
     exit 2
 fi
 
-if [[ -n "${DETACH:-}" ]]; then
-    DETACH_EXPLICIT=1
-else
-    DETACH_EXPLICIT=0
-fi
+if [[ -n "${DETACH:-}" ]]; then DETACH_EXPLICIT=1; else DETACH_EXPLICIT=0; fi
 DETACH="${DETACH:-1}"
 if [[ "$DETACH" != "0" && "$DETACH" != "1" ]]; then
     echo "错误: DETACH 只能是 0（前台）或 1（后台），当前值 '$DETACH'" >&2
     exit 2
 fi
 
-# 把容器 stdout/stderr 追加到挂载卷里的持久文件（带时间戳）
+# 全局选项（命令行 > .env > 默认）：--port / --seccomp 必须写在模式之前
+CLI_PORT=""
+CLI_SECCOMP=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --port)
+            [[ $# -ge 2 ]] || { echo "错误: --port 需要端口值" >&2; exit 2; }
+            CLI_PORT="$2"; shift 2 ;;
+        --seccomp)
+            [[ $# -ge 2 ]] || { echo "错误: --seccomp 需要 unconfined / 0 / profile 路径" >&2; exit 2; }
+            CLI_SECCOMP="$2"; shift 2 ;;
+        *) break ;;
+    esac
+done
+[[ -n "$CLI_SECCOMP" ]] && SECCOMP_OPT="$CLI_SECCOMP"
+
+# 端口口径：项目无 HTTP 监听端口，默认不产生 -p；显式指定时宿主侧与容器侧用同一解析值
+ENV_PORT=""
+if [[ -f "${PROJECT_ROOT}/.env" ]]; then
+    ENV_PORT="$(sed -n 's/^[[:space:]]*AC_HOST_PORT[[:space:]]*=[[:space:]]*\([^#[:space:]]*\).*/\1/p' "${PROJECT_ROOT}/.env" | tail -n 1)"
+fi
+PORT_VALUE="${CLI_PORT:-${HOST_PORT:-${ENV_PORT:-}}}"
+if [[ -n "$PORT_VALUE" ]] && ! [[ "$PORT_VALUE" =~ ^[0-9]+$ ]]; then
+    echo "错误: 端口解析值必须是数字，当前值 '$PORT_VALUE'" >&2
+    exit 2
+fi
+
 archive_logs() {
     mkdir -p "$(dirname -- "$LOG_FILE")" 2>/dev/null || {
         echo "警告: 无法创建日志目录 $(dirname -- "$LOG_FILE")" >&2
@@ -75,7 +90,6 @@ trim_run_log() {
     fi
 }
 
-# 处理同名残留容器：running 直接拒绝；exited 先归档日志再清理
 prepare_name() {
     docker inspect "$ACTIVE_CONTAINER_NAME" >/dev/null 2>&1 || return 0
     local state code
@@ -92,46 +106,57 @@ prepare_name() {
 
 usage() {
     cat <<'EOF'
-用法: ./run.sh [模式] [参数]              （详见 how_to_run.txt）
+用法: ./run.sh [--port N] [--seccomp unconfined|0|<profile.json>] [模式] [参数...]
 
+模式（详见 how_to_run.txt 第 3/4/8 节）:
   schedule/all        默认：后台启动常驻调度，同时运行全部启用业务线（AC_PROFILES）
-                      各线按自己的调度时刻独立唤起；不接受 --profile 指定单条启动
-  once YYYY-MM-DD     立即跑一次分析（独立容器，常驻调度无需停服；必带 --profile）
-  cleanup             只执行一次保留期清理（独立容器）
-  test                运行项目离线回归测试（独立容器）
-  shell               进入容器 /bin/sh（调试用，独立容器）
-  logs                跟踪常驻容器日志（docker logs -f，不停止容器）
+  once YYYY-MM-DD     立即跑一次流水线（独立容器；必带 --profile；可加 --spec 1|2|3）
+  check               python3 -m ai_comment --check 离线自检（独立容器，可透传 --profile）
+  cli <参数...>        透传参数给 python3 -m ai_comment（独立容器）
+  exec <命令...>       透传任意命令覆盖 CMD（独立容器；scratch 归档无 /bin/sh）
+  cleanup             python3 -m ai_comment --cleanup-only 保留期清理（独立容器）
+  test                python3 -m unittest discover -s tests -v 离线回归（独立容器）
+  shell               进入 /bin/sh（独立容器；仅标准 Dockerfile 镜像有 shell）
+  logs                跟踪常驻容器日志（docker logs -f，不停容器）
   stop                归档日志后停止并删除常驻容器（释放容器名）
   help                显示本帮助
 
-  一次性任务使用 <容器名>-task-<时间戳>-<pid> 的独立容器名，不与常驻容器抢名；
-  与常驻批次的互斥由应用内 fcntl 文件锁负责，锁被占用时补跑明确失败（退出码 3）。
+全局选项:
+  --port N            端口映射（命令行 > .env 的 AC_HOST_PORT > HOST_PORT > 默认空）
+                      本服务无 HTTP 监听端口，默认不产生 -p；指定时 -p N:N
+  --seccomp <值>      unconfined（默认）/ 0（不传 --security-opt）/ 自定义 profile 路径
 
 环境变量:
-  IMAGE=...                     镜像名，默认 ai_comment:runtime
-  CONTAINER_NAME=...            容器名，默认 ai_comment
-  DETACH=1                      后台运行（默认，docker run -d）
-  DETACH=0                      前台运行（占用终端，实时日志；退出即自动清理容器）
+  IMAGE=...                     镜像名，默认 ai_comment:runtime-selfcontained
+  CONTAINER_NAME=...            常驻容器名，默认 ai_comment
+  PROJECT_ROOT_OVERRIDE=...     覆盖项目根（默认 run.sh 所在目录）
+  DETACH=1                      后台运行（默认，docker run -d，不加 --rm）
+  DETACH=0                      前台运行（--rm -i [-t]，退出即清理）
+  SECCOMP_OPT=unconfined        seccomp 设置，0 关闭 / 其它值换自定义 profile
+  TZ=Asia/Shanghai              注入 -e TZ（调度与文件名日期按本地时间）
+  HOST_PORT=...                 端口映射值（仅次命令行与 .env 的 AC_HOST_PORT）
   STARTUP_CHECK_SECONDS=3       后台启动后的秒退检测等待秒数，0 = 关闭
-  AC_RUN_LOG=...                日志归档路径，默认 <项目根>/output/run.log
+  AC_RUN_LOG=...                日志归档路径，默认 <项目根>/output/run.log（挂载卷内）
   RUN_LOG_MAX_BYTES=20971520    归档日志上限，超过后只保留最近一半
   RESTART_POLICY=unless-stopped 长驻容器退出后的重启策略（no = 关闭）
   DOCKER_LOG_LIMIT=1            1=限制容器 json-file 日志；非 json-file 驱动设 0
   DOCKER_LOG_MAX_SIZE=10m       容器单份日志上限
   DOCKER_LOG_MAX_FILE=3         容器日志保留份数
 
-后台模式不使用 --rm：启动失败时容器与日志都会保留，可直接
-  docker logs ai_comment / ./run.sh logs / less output/run.log
-排查完用 ./run.sh stop 清理；下次直接 ./run.sh 会自动归档旧容器日志并重启。
+一次性/交互模式（once/check/cli/exec/cleanup/test/shell）未显式设 DETACH 时自动保持前台。
+后台模式不使用 --rm：启动失败时容器与日志都保留，排查用 ./run.sh logs 或
+less output/run.log；排查完 ./run.sh stop，下次 ./run.sh 会归档旧日志再重建。
 
 示例:
-  ./run.sh                              # 默认 schedule，三条业务线同时常驻调度
-  DETACH=0 ./run.sh schedule            # 前台复现启动错误，日志直接打终端
-  ./run.sh once 2025-12-21 --profile frontline          # 立即跑一次（自动前台）
-  ./run.sh once 2025-12-01 --profile suixiao --spec 2   # 只跑随销评语生成
-  ./run.sh once 2025-12-21 --profile zhixiao --spec 2   # 只跑直销评语生成
-  ./run.sh logs                         # 看启动失败原因
-  ./run.sh stop                         # 归档日志并清理，然后改 .env 重新 ./run.sh
+  ./run.sh                                  # 默认 schedule，后台常驻
+  ./run.sh --port 18080 schedule            # 显式端口映射（仅作端口预留）
+  DETACH=0 ./run.sh schedule                # 前台复现启动错误
+  ./run.sh once 2025-12-21 --profile frontline --spec 2
+  ./run.sh check --profile suixiao
+  ./run.sh exec python3 -c 'import os;print(os.getuid(),os.getgid())'
+  ./run.sh test
+  ./run.sh logs
+  ./run.sh stop
 EOF
 }
 
@@ -141,32 +166,29 @@ if [[ $# -gt 0 ]]; then shift; fi
 case "$MODE" in
     schedule|all)
         CMD=(python3 -m ai_comment)
-        # 允许透传 CLI 参数；常驻不接受 --profile（启动即全部业务线）
         if [[ $# -gt 0 ]]; then CMD+=("$@"); fi
         ;;
     once)
         if [[ $# -lt 1 ]]; then
             echo "错误: once 模式需要日期参数，例如 ./run.sh once 2025-12-21" >&2
-            usage >&2
-            exit 2
+            usage >&2; exit 2
         fi
-        CMD=(python3 -m ai_comment --once "$1")
-        shift
+        CMD=(python3 -m ai_comment --once "$1"); shift
         if [[ $# -gt 0 ]]; then CMD+=("$@"); fi
         if [[ " $* " != *" --profile "* ]]; then
             echo "错误: once 模式必须用 --profile 指定业务线（frontline / suixiao / zhixiao）" >&2
             exit 2
         fi
         ;;
-    cleanup)
-        CMD=(python3 -m ai_comment --cleanup-only)
+    check)      CMD=(python3 -m ai_comment --check "$@") ;;
+    cli)        CMD=(python3 -m ai_comment "$@") ;;
+    exec)
+        [[ $# -ge 1 ]] || { echo "错误: exec 模式需要命令" >&2; usage >&2; exit 2; }
+        CMD=("$@")
         ;;
-    test)
-        CMD=(python3 -m unittest discover -s tests -v)
-        ;;
-    shell)
-        CMD=(/bin/sh)
-        ;;
+    cleanup)    CMD=(python3 -m ai_comment --cleanup-only) ;;
+    test)       CMD=(python3 -m unittest discover -s tests -v) ;;
+    shell)      CMD=(/bin/sh) ;;
     logs)
         if ! docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
             echo "容器 $CONTAINER_NAME 不存在（可能已被 --rm 清理）；持久日志见 $LOG_FILE" >&2
@@ -185,43 +207,38 @@ case "$MODE" in
         fi
         exit 0
         ;;
-    help|-h|--help)
-        usage
-        exit 0
-        ;;
-    *)
-        echo "错误: 未知模式 '$MODE'" >&2
-        usage >&2
-        exit 2
-        ;;
+    help|-h|--help) usage; exit 0 ;;
+    *) echo "错误: 未知模式 '$MODE'" >&2; usage >&2; exit 2 ;;
 esac
 
-# 未显式指定 DETACH 时，一次性任务与交互调试保持前台
 if [[ "$DETACH_EXPLICIT" == "0" ]]; then
     case "$MODE" in
-        once|cleanup|test|shell) DETACH=0 ;;
+        once|check|cli|exec|cleanup|test|shell) DETACH=0 ;;
     esac
 fi
 
-# 一次性任务用独立名，常驻调度无需停服；常驻容器才需要做同名残留检查
 case "$MODE" in
-    once|cleanup|test|shell)
-        ACTIVE_CONTAINER_NAME="${CONTAINER_NAME}-task-$(date +%Y%m%d%H%M%S)-$$"
-        ;;
-    *)
-        prepare_name
-        ;;
+    once|check|cli|exec|cleanup|test|shell)
+        ACTIVE_CONTAINER_NAME="${CONTAINER_NAME}-task-$(date +%Y%m%d%H%M%S)-$$" ;;
+    *) prepare_name ;;
 esac
 
+# ---- 五件套落位：变量 -> DOCKER_ARGS 公共段（三种运行形态都生效）----
 DOCKER_ARGS=(
     --name "$ACTIVE_CONTAINER_NAME"
     --user "${HOST_UID}:${HOST_GID}"
-    -v "${PROJECT_ROOT}:/app"
-    -w /app
+    -v "${PROJECT_ROOT}:${WORKING_DIR}"
+    -w "${WORKING_DIR}"
     -e PYTHONUNBUFFERED=1
     -e PYTHONDONTWRITEBYTECODE=1
-    -e TZ=Asia/Shanghai
+    -e "TZ=${TZ_VALUE}"
 )
+if [[ "$SECCOMP_OPT" != "0" ]]; then
+    DOCKER_ARGS+=(--security-opt "seccomp=${SECCOMP_OPT}")
+fi
+if [[ -n "$PORT_VALUE" ]]; then
+    DOCKER_ARGS+=(-p "${PORT_VALUE}:${PORT_VALUE}")
+fi
 
 if [[ "$DETACH" == "1" ]]; then
     DOCKER_ARGS+=(-d)
@@ -238,16 +255,26 @@ if [[ "$DETACH" == "1" ]]; then
     esac
 else
     DOCKER_ARGS+=(--rm -i)
-    if [[ -t 0 ]]; then
-        DOCKER_ARGS+=(-t)
-    fi
+    if [[ -t 0 ]]; then DOCKER_ARGS+=(-t); fi
 fi
 
+# ---- 启动回显（与上面的实际落位一一对应）----
 echo "模式 : $MODE"
 echo "容器 : $ACTIVE_CONTAINER_NAME"
 echo "镜像 : $IMAGE"
-echo "挂载 : $PROJECT_ROOT -> /app （整个项目）"
+echo "挂载 : $PROJECT_ROOT -> $WORKING_DIR （整个项目）"
 echo "用户 : ${HOST_UID}:${HOST_GID} （非 root，与当前终端一致）"
+if [[ "$SECCOMP_OPT" == "0" ]]; then
+    echo "seccomp : 未启用（SECCOMP_OPT=0，运行时参数，不进镜像 config）"
+else
+    echo "seccomp : ${SECCOMP_OPT} （运行时参数，不进镜像 config）"
+fi
+if [[ -n "$PORT_VALUE" ]]; then
+    echo "端口 : -p ${PORT_VALUE}:${PORT_VALUE} （显式预留；进程无 HTTP 监听端口）"
+else
+    echo "端口 : 无映射（服务不监听 HTTP 端口；--port / AC_HOST_PORT 可显式预留）"
+fi
+echo "时区 : -e TZ=${TZ_VALUE}"
 echo "命令 : ${CMD[*]}"
 if [[ "$DETACH" == "1" ]]; then
     echo "运行 : 后台（失败时保留容器与日志，不自动删除）"
@@ -285,7 +312,6 @@ if [[ "$DETACH" == "1" ]]; then
             exit 0
         fi
     fi
-
     echo "看日志: docker logs -f $ACTIVE_CONTAINER_NAME   （常驻容器可用 ./run.sh logs）"
     echo "日志归档: $LOG_FILE （stop 时写入，容器删除后仍可查）"
     echo "停服务: ./run.sh stop   （归档日志后删除容器，释放容器名）"

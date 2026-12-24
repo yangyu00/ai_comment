@@ -1,15 +1,35 @@
+# 凭据：.env 含 SFTP 密码与模型 API Key，禁止进镜像；.env.* 一并排除
+# 唯一部署模板 .env.example 例外保留（占位值，可提交）
+.env
+.env.*
+!.env.example
+
+# VCS / IDE
 .git
 .gitignore
 .idea
-.pytest_cache
-__pycache__
-*.pyc
+.idea/
+.vscode/
+*.iml
+
+# 缓存 / 字节码 / 本地构建产物
+__pycache__/
+*.py[cod]
 *.pyo
-*.tar
-*.zip
-.env
-inbox/
-output/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 build/
 dist/
+*.log
+*.part
+*.tmp
+*.tar
+*.tar.gz
+*.zip
 .DS_Store
+
+# 运行时本地产物（挂卷内由应用生成，不进镜像）
+inbox/
+output/

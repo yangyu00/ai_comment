@@ -1,41 +1,42 @@
-# ai_comment 运行时镜像
-#
-# 镜像只装依赖，不含项目源码：docker run 时由 run.sh 把整个项目挂到 /app。
-# 容器以非 root 运行，用户 uid/gid 由 ARG 提供（默认 1000/1000，box）。
-# 换机器或换用户时按需传 build-arg，例如：
-#   docker build --build-arg HOST_UID=$(id -u) --build-arg HOST_GID=$(id -g) \
-#                --build-arg HOST_USER=$(id -un) -t ai_comment:runtime .
-
+# ai_comment 标准 Dockerfile（路径 A：联网 + docker daemon 直接 build）
+# 事实源：yangyu00/ai_comment master 的 codeload 包体（pyproject.toml / requirements.txt / cli.py / Dockerfile）
+# 与仓库自带 Dockerfile 的差异：依赖层单独成层、源码层在后（挂卷 -v <项目根>:/app 会覆盖该层）。
 FROM python:3.12-slim
 
-ARG HOST_UID=1000
-ARG HOST_GID=1000
-ARG HOST_USER=box
-
-# tzdata 供 Asia/Shanghai 本地时间（文件名日期与调度均按本地时间计算）
+# 调度与文件名内日期按本地时间计算，需要 Asia/Shanghai
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd -g "${HOST_GID}" "${HOST_USER}" \
-    && useradd -u "${HOST_UID}" -g "${HOST_GID}" -m -s /bin/sh "${HOST_USER}" \
-    && mkdir -p /app \
-    && chown "${HOST_UID}:${HOST_GID}" /app
+    && mkdir -p /app
 
 WORKDIR /app
 
-COPY requirements.txt /tmp/
+# ---- 依赖层（单独成层）----
+COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
+
+# ---- 源码层（在后；运行时由 -v <项目根>:/app 覆盖，改代码无需重建镜像）----
+# .dockerignore 已排除 .env / .env.*（凭据不进镜像）、IDE / VCS / 缓存 / 本地产物，
+# 仅例外保留 .env.example 模板。
+COPY . /app
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUTF8=1 \
     TZ=Asia/Shanghai \
-    HOME=/home/${HOST_USER} \
-    USER=${HOST_USER}
+    HOME=/app
 
-# 非 root：与宿主机当前用户同 uid/gid，挂载卷写 output/ 不会有权限问题
-USER ${HOST_UID}:${HOST_GID}
+# 第 3 节结论：仓库内无 HTTP server / 无监听端口 / 无路由，唯一端口是远端 SFTP 的
+# AC_SFTP_PORT 与 AC_MODEL_BASE_URL 中的端口，均为出站连接，故不写 EXPOSE。
+# 健康检查选 --check：只校验配置与路径，不连任何外部服务、不做清理、不创建目录，
+# 不会因 SFTP / 模型服务不可达而误判存活；也不存在「聚合型健康端点」。
+HEALTHCHECK --interval=60s --timeout=20s --start-period=10s --retries=3 \
+    CMD python3 -m ai_comment --check || exit 1
 
-# 镜像不含源码：必须由 run.sh 挂载整个项目并覆盖 CMD；直接 docker run 会给出可读提示
-CMD ["python3", "-c", "raise SystemExit('ai_comment:runtime 只装依赖、不含源码；请用 ./run.sh 挂载项目并指定命令')"]
+# 归档 config.User 为 0:0，运行时由 run.sh 的 --user "${HOST_UID}:${HOST_GID}" 覆盖；
+# 非 root 是运行时参数，不写进镜像 config。
+USER 0:0
+
+# 常驻启动同时调度全部启用业务线（AC_PROFILES 默认 frontline,suixiao,zhixiao）
+CMD ["python3", "-m", "ai_comment"]
