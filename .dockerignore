@@ -1,5 +1,5 @@
-# 凭据：.env 含 SFTP 密码与模型 API Key，禁止进镜像；.env.* 一并排除
-# 唯一部署模板 .env.example 例外保留（占位值，可提交）
+# 凭据：包体内 .env 含非占位值的 AC_* 凭据（SFTP 密码与模型 API Key），禁止进镜像；
+# .env.* 一并排除，唯一部署模板 .env.example 例外保留（占位值，可提交）。
 .env
 .env.*
 !.env.example
@@ -22,6 +22,7 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+docker_image/
 *.log
 *.part
 *.tmp
@@ -30,6 +31,6 @@ dist/
 *.zip
 .DS_Store
 
-# 运行时本地产物（挂卷内由应用生成，不进镜像）
+# 运行时本地产物（挂在 -v <项目根>:/app 内由应用生成，不进镜像）
 inbox/
 output/
