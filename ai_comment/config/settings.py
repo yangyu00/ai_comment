@@ -120,8 +120,11 @@ class Settings:
         return f"{self.remote_output_dir.rstrip('/')}/{self.output_filename(trigger_time)}"
 
     def lock_path(self) -> Path:
-        """常驻批次的跨进程互斥锁文件（位于已忽略的 output/ 下）。"""
-        return self.local_output_dir / ".batch.lock"
+        """本业务线批次的跨进程互斥锁文件（位于已忽略的 output/ 下）。
+
+        按业务线分锁：三条业务线同时常驻时互不阻塞，同一业务线跨进程/跨容器仍互斥。
+        """
+        return self.local_output_dir / f".batch.{self.profile}.lock"
 
     def ensure_directories(self) -> None:
         self.local_input_dir.mkdir(parents=True, exist_ok=True)
@@ -178,9 +181,18 @@ class Settings:
         return cls.from_env({})
 
     @classmethod
-    def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "Settings":
+    def from_env(cls, env: Optional[Mapping[str, str]] = None,
+                 profile: Optional[str] = None) -> "Settings":
+        """构造单条业务线的配置实例。
+
+        ``profile`` 由平台常驻调度显式注入（优先级最高）；``AC_PROFILE`` 仍可用于
+        单实例构造（``--check`` / ``--once`` 定位与离线测试），两者都不给时回落到
+        frontline 中性兜底。凭据等平台级配置始终来自同一份 env。
+        """
         e = env if env is not None else os.environ
-        profile_name = (e.get("AC_PROFILE", "") or "").strip() or _SETTINGS_DEFAULTS["profile"]
+        profile_name = ((profile or "").strip()
+                        or (e.get("AC_PROFILE", "") or "").strip()
+                        or _SETTINGS_DEFAULTS["profile"])
         try:
             profile = get_profile(profile_name)
         except ValueError as exc:
@@ -327,6 +339,27 @@ _MODEL_DEFAULTS = _field_defaults(ModelSettings)
 _SFTP_DEFAULTS = _field_defaults(SftpSettings)
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
+
+
+def resolve_profiles(env: Optional[Mapping[str, str]] = None) -> tuple[str, ...]:
+    """解析常驻模式启用的业务线集合，默认全部注册业务线同时运作。
+
+    ``AC_PROFILES`` 逗号分隔，用于维护期临时停用某条业务线；未设置或为空时
+    返回 ``PROFILE_NAMES`` 全集（frontline / suixiao / zhixiao 平级同启）。
+    未知名字直接报配置错，不静默忽略；顺序按书写顺序去重后保持。
+    """
+    e = env if env is not None else os.environ
+    raw = (e.get("AC_PROFILES") or "").strip()
+    if not raw:
+        return PROFILE_NAMES
+    names = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+    if not names:
+        raise ConfigurationError("AC_PROFILES 不能为空")
+    unknown = [name for name in names if name not in PROFILE_NAMES]
+    if unknown:
+        raise ConfigurationError(
+            f"AC_PROFILES 含未知业务线: {', '.join(unknown)}；可选：{', '.join(PROFILE_NAMES)}")
+    return names
 
 
 def _read_env(env: Mapping[str, str], spec: _EnvSpec, default: object) -> object:

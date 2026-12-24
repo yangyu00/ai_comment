@@ -35,7 +35,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(s.inner_time_str(dt), "20251221000000")
         self.assertTrue(s.remote_input_path(dt).endswith("/F0921920251221000000.csv"))
         self.assertTrue(s.remote_output_path(dt).endswith("/WA028520251221000000.csv"))
-        self.assertEqual(s.lock_path().name, ".batch.lock")
+        self.assertEqual(s.lock_path().name, ".batch.frontline.lock")
 
     def test_profile_preset_is_the_single_business_default_source(self):
         """平台字段只是中性兜底；业务默认值全部来自当前业务线的 SETTING_DEFAULTS。"""

@@ -38,7 +38,8 @@ class CliArgsTest(unittest.TestCase):
                 parse_args(argv)
 
     def test_valid_args(self):
-        args = parse_args(["--once", "2025-12-21", "--spec", "2", "--log-level", "DEBUG"])
+        args = parse_args(["--once", "2025-12-21", "--profile", "frontline",
+                           "--spec", "2", "--log-level", "DEBUG"])
         self.assertEqual((args.once, args.spec, args.log_level), ("2025-12-21", 2, "DEBUG"))
 
     def test_check_runs_offline(self):
@@ -63,7 +64,8 @@ class CliArgsTest(unittest.TestCase):
 
     def test_invalid_date_is_configuration_error(self):
         with patch.dict(os.environ, FULL_ENV, clear=False):
-            self.assertEqual(main(["--once", "not-a-date", "--no-env-file"]), 2)
+            self.assertEqual(
+                main(["--once", "not-a-date", "--profile", "frontline", "--no-env-file"]), 2)
 
 
 if __name__ == "__main__":

@@ -75,7 +75,7 @@ class SingleSourceTest(unittest.TestCase):
             if line.strip() and not line.lstrip().startswith("#") and "=" in line
         }
         self.assertEqual(active_keys, {
-            "AC_PROFILE", "AC_SFTP_HOST", "AC_SFTP_PORT", "AC_SFTP_USER",
+            "AC_PROFILES", "AC_SFTP_HOST", "AC_SFTP_PORT", "AC_SFTP_USER",
             "AC_SFTP_PASSWORD", "AC_MODEL_BASE_URL", "AC_MODEL_NAME", "AC_MODEL_KEY",
         })
         # 生效行不得含任何业务线专属命名/调度/轮询键，否则会遮蔽 SETTING_DEFAULTS

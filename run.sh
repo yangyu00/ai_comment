@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 用挂载整个项目的方式运行 ai_comment 容器。
-# 默认后台（DETACH=1）拉起常驻每日调度，不占用当前终端；
+# 默认后台（DETACH=1）拉起常驻调度，同时运行全部启用业务线，不占用当前终端；
 # 显式 DETACH=0 可回到前台；详细用法见 how_to_run.txt。
 #
 # 容器命名：常驻调度用固定名，一次性任务用独立名（可在常驻运行时补跑）。
@@ -94,8 +94,9 @@ usage() {
     cat <<'EOF'
 用法: ./run.sh [模式] [参数]              （详见 how_to_run.txt）
 
-  schedule/all        默认：后台启动常驻调度（可透传 --profile 等参数）
-  once YYYY-MM-DD     立即跑一次分析（独立容器，常驻调度无需停服）
+  schedule/all        默认：后台启动常驻调度，同时运行全部启用业务线（AC_PROFILES）
+                      各线按自己的调度时刻独立唤起；不接受 --profile 指定单条启动
+  once YYYY-MM-DD     立即跑一次分析（独立容器，常驻调度无需停服；必带 --profile）
   cleanup             只执行一次保留期清理（独立容器）
   test                运行项目离线回归测试（独立容器）
   shell               进入容器 /bin/sh（调试用，独立容器）
@@ -124,11 +125,9 @@ usage() {
 排查完用 ./run.sh stop 清理；下次直接 ./run.sh 会自动归档旧容器日志并重启。
 
 示例:
-  ./run.sh                              # 默认 schedule，后台常驻每日调度
+  ./run.sh                              # 默认 schedule，三条业务线同时常驻调度
   DETACH=0 ./run.sh schedule            # 前台复现启动错误，日志直接打终端
-  ./run.sh schedule --profile suixiao   # 常驻随销月度调度（也可写进 .env）
-  ./run.sh schedule --profile zhixiao   # 常驻直销日度调度
-  ./run.sh once 2025-12-21              # 立即跑一次（自动前台）
+  ./run.sh once 2025-12-21 --profile frontline          # 立即跑一次（自动前台）
   ./run.sh once 2025-12-01 --profile suixiao --spec 2   # 只跑随销评语生成
   ./run.sh once 2025-12-21 --profile zhixiao --spec 2   # 只跑直销评语生成
   ./run.sh logs                         # 看启动失败原因
@@ -142,7 +141,7 @@ if [[ $# -gt 0 ]]; then shift; fi
 case "$MODE" in
     schedule|all)
         CMD=(python3 -m ai_comment)
-        # 允许透传 --profile 等 CLI 参数（如 ./run.sh schedule --profile suixiao）
+        # 允许透传 CLI 参数；常驻不接受 --profile（启动即全部业务线）
         if [[ $# -gt 0 ]]; then CMD+=("$@"); fi
         ;;
     once)
@@ -154,6 +153,10 @@ case "$MODE" in
         CMD=(python3 -m ai_comment --once "$1")
         shift
         if [[ $# -gt 0 ]]; then CMD+=("$@"); fi
+        if [[ " $* " != *" --profile "* ]]; then
+            echo "错误: once 模式必须用 --profile 指定业务线（frontline / suixiao / zhixiao）" >&2
+            exit 2
+        fi
         ;;
     cleanup)
         CMD=(python3 -m ai_comment --cleanup-only)

@@ -149,7 +149,8 @@ class FastFailTest(unittest.TestCase):
             raise sftp_client.SftpConnectionError("认证失败")
 
         with patch.dict(os.environ, FULL_ENV, clear=False), patch.object(cli, "run", boom):
-            self.assertEqual(cli.main(["--once", "2025-12-21", "--no-env-file"]), 2)
+            self.assertEqual(
+                cli.main(["--once", "2025-12-21", "--profile", "frontline", "--no-env-file"]), 2)
 
 
 if __name__ == "__main__":

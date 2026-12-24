@@ -27,8 +27,10 @@ ai_comment 容器运行说明
 2. 准备配置
 ------------
   cp .env.example .env && vi .env          # 三条业务线共用的唯一部署模板
-  模板只含 AC_PROFILE 开关、6 项凭据与 AC_SFTP_PORT；切换业务线只改开关：
-    AC_PROFILE=frontline（默认）| suixiao | zhixiao
+  模板只含 AC_PROFILES 启用集合、6 项凭据与 AC_SFTP_PORT。启动即同时运行
+  全部启用业务线，默认（留空/不设）为 frontline / suixiao / zhixiao 三条，
+  各线按自己的调度时刻独立唤起；仅在维护期临时停用某条时才改 AC_PROFILES，
+  它不是「指定单条业务线启动」的开关。
   命名 / 调度 / 轮询 / 目录 / 契约等差异全部由 ai_comment/profiles/<业务线> 的
   SETTING_DEFAULTS 预设单源提供，不需要换模板，也不存在模板互相遮蔽预设的问题。
   需要临时覆盖某项预设时，在 .env 里加同名 AC_* 键；全部可覆盖键与取值范围
@@ -50,12 +52,11 @@ ai_comment 容器运行说明
 --------------------------
   chmod +x run.sh
 
-  ./run.sh                       # 默认 schedule，后台常驻每日调度
+  ./run.sh                       # 默认 schedule，后台常驻，三条业务线同时运作
   ./run.sh all                   # 同上（别名）
-  ./run.sh schedule --profile suixiao   # 常驻随销月度调度（也可写进 .env）
-  ./run.sh schedule --profile zhixiao   # 常驻直销日度调度
-  ./run.sh once 2025-12-21       # 立即跑一次（自动前台，独立容器，常驻无需停服）
-  ./run.sh once 2025-12-21 --spec 2   # 只跑第 2 步（评语生成）
+  # 常驻不接受 --profile：启动即全部启用业务线，不单独指定一条
+  ./run.sh once 2025-12-21 --profile frontline    # 立即跑一次（自动前台，常驻无需停服）
+  ./run.sh once 2025-12-21 --profile frontline --spec 2   # 只跑第 2 步（评语生成）
   ./run.sh once 2025-12-01 --profile suixiao --spec 2   # 只跑随销评语生成
   ./run.sh once 2025-12-21 --profile zhixiao --spec 2   # 只跑直销评语生成
   ./run.sh cleanup               # 只做保留期清理（自动前台）
@@ -78,7 +79,8 @@ ai_comment 容器运行说明
   * 常驻容器固定使用 --name ai_comment（可用 CONTAINER_NAME 覆盖）；
     once / cleanup / test / shell 用 <容器名>-task-<时间戳>-<pid> 的独立名，
     不与常驻容器抢名，因此常驻调度运行时可直接补跑，无需先 ./run.sh stop。
-  * 常驻与补跑的并发互斥由应用内 fcntl 文件锁（output/.batch.lock）承担：
+  * 常驻与补跑的并发互斥由应用内 fcntl 文件锁（output/.batch.<业务线>.lock）承担，
+    锁按业务线隔离，三条并行互不阻塞；同一条业务线仍跨进程互斥：
     常驻调度遇锁被占用只跳过本次唤起；补跑遇锁被占用抛 BatchLockError，
     以退出码 3 明确失败，不会静默跳过，也不会并发写同一份产物。
   * 后台模式（DETACH=1，默认）**不加 --rm**：启动失败时容器与日志都保留，
@@ -124,14 +126,11 @@ ai_comment 容器运行说明
 
   pip install -r requirements.txt        # 或 pip install -e .
   cp .env.example .env && vi .env
-  python -m ai_comment --check          # 配置自检
-  python -m ai_comment                  # 常驻每日调度
-  python -m ai_comment --once 2025-12-21 --spec 2
-  python -m ai_comment --check --profile suixiao    # 随销业务线自检
-  python -m ai_comment --profile suixiao            # 常驻，每月 2 日 00:00 唤起
+  python -m ai_comment --check          # 配置自检（打印全部启用业务线）
+  python -m ai_comment                  # 常驻，三条业务线同时按各自时刻调度
+  python -m ai_comment --check --profile suixiao    # 只看随销业务线摘要
+  python -m ai_comment --once 2025-12-21 --profile frontline --spec 2
   python -m ai_comment --once 2025-12-01 --profile suixiao --spec 2
-  python -m ai_comment --check --profile zhixiao    # 直销业务线自检
-  python -m ai_comment --profile zhixiao            # 常驻，每天 17:00 唤起
   python -m ai_comment --once 2025-12-21 --profile zhixiao --spec 2
   python -m unittest discover -s tests -v
 
@@ -141,8 +140,13 @@ ai_comment 容器运行说明
   Q: 启动秒退？        ./run.sh logs，或 less output/run.log；修完 ./run.sh stop
                         后重新 ./run.sh（旧容器日志会自动归档）。
   Q: 缺配置？          退出码 2 并打印缺少的键名；--check 可提前自检。
-  Q: 补跑报「另一实例持有批次锁」？ 常驻批次正在跑，退出码 3 属预期；
-                        等常驻批次结束再补，不要停服，也不要手动删 .batch.lock。
+  Q: 三条线怎么启？    默认 ./run.sh 即全部，各线并行且互不阻塞；想临时停用
+                        某条，改 .env 的 AC_PROFILES 后重启容器。
+  Q: --profile 报错？   常驻模式不接受它；--profile 只用于 --check / --once
+                        定位单条业务线。
+  Q: 补跑报「另一实例持有批次锁」？ 该业务线常驻批次正在跑，退出码 3 属预期；
+                        等它结束再补，不要停服，也不要手动删
+                        .batch.<业务线>.lock。锁按业务线隔离，A 线在跑不挡 B 线补跑。
   Q: 报「空评语比例超标」？ 模型服务或解析口径异常，产物未替换、未回传；
                         查 output/run.log 的模型 ERROR 行，修好后重新补跑。
   Q: SFTP 连不上？     认证/信道类故障立即以退出码 2 失败，不会空转轮询数小时。
