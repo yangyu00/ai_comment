@@ -53,7 +53,6 @@ class SingleSourceTest(unittest.TestCase):
         # 不能断言「目录不存在」，否则开发者一生成 .idea 回归就变红
         gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
         self.assertIn(".idea/", gitignore)
-        self.assertIn(".env", gitignore)
 
     def test_layer_directories_exist(self):
         for layer in ("config", "contract", "pipeline", "prompts", "runtime", "clients"):

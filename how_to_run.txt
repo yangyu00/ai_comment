@@ -26,9 +26,8 @@ ai_comment 容器运行说明（部署侧交付版）
 2. 准备配置
 ------------
   cp .env.example .env && vi .env       # 唯一部署模板（三条业务线共用）
-  .env.example 与 .env.full.example 只含占位/参考值；含真实凭据的 .env 不进版本
-  控制、也不进镜像（.gitignore 与 .dockerignore 均排除 .env / .env.*，只例外保留
-  .env.example）。.env 放在项目根，由挂卷 -v <项目根>:/app 提供，config/env.py
+  .env.example 与 .env.full.example 只含占位/参考值；
+  .env 放在项目根，由挂卷 -v <项目根>:/app 提供，config/env.py
   启动时读取一次，改完必须重启容器；或者完全不建 .env，用 docker run -e 注入同名键。
 
   6 项必填凭据（运行时注入，仓库不含任何真实值）：
@@ -156,7 +155,6 @@ ai_comment 容器运行说明（部署侧交付版）
         验证：改一个源码文件后 ./run.sh check，或直接看启动回显的「挂载 : …」。
   Q: 凭据怎么给？会不会被打进镜像？
      A: 6 项 AC_* 凭据写宿主机 <项目根>/.env，或 docker run -e 逐个注入；
-        .gitignore / .dockerignore 排除 .env/.env.*（只保留 .env.example）。
         验证：./run.sh exec python3 -c
         'import os;print([k for k in os.environ if k.startswith("AC_")])'。
   Q: 启动秒退 / 缺配置？
