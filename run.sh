@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ai_comment 部署侧运行器（事实源：yangyu00/ai_comment master 的 codeload 包体）
+# ai_comment 部署侧运行器
 # 运行时五件套全部落在 DOCKER_ARGS 公共段：后台 / 前台 / 一次性任务均生效。
 set -euo pipefail
 

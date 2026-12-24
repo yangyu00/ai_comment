@@ -1,10 +1,8 @@
 ai_comment 容器运行说明（部署侧交付版）
 ========================================
 
-0. 文档口径与唯一事实源
+0. 包体事实
 ------------------------
-  唯一事实源＝本次从 codeload 取到的 yangyu00/ai_comment master 包体（HTTP 200、
-  gzip 合法、解压含 92 个条目）＋本机实测；不引用网页快照、历史项目结论或记忆。
   包体事实：Python >= 3.11 的批处理常驻服务，入口 python -m ai_comment，依赖
   pandas>=1.5,<3 / aiohttp>=3.8,<4 / paramiko>=2.12,<4（pyproject.toml、
   requirements.txt）。cli.py 提供 --once / --spec / --cleanup-only / --check /
@@ -16,20 +14,11 @@ ai_comment 容器运行说明（部署侧交付版）
   工作目录 /app（仓库 Dockerfile 与归档 config 一致）；项目根＝启动工作目录，
   Settings.PROJECT_ROOT = Path.cwd()，.env、inbox/、output/ 都按它解析。
 
-  与仓库自带 how_to_run.txt / run.sh（范本）的模式差异：
-    * 新增 check / cli / exec 三个模式与 --port、--seccomp 两个全局选项；
-    * 新增 seccomp、非 root、挂卷、端口、TZ 的「五件套」落位与回显；
-    * 默认镜像名改为 ai_comment:runtime-selfcontained（自包含归档 tag），
-      标准 build 用 -t 同名即可互换；
-    * shell 模式仅标准 Dockerfile 镜像有 /bin/sh；自包含 scratch 型归档无 shell，
-      用 exec / check / cli 代替；
-    * 端口默认不映射（服务不监听），仅显式 --port / AC_HOST_PORT 时预留。
 
 
 1. 前置条件
 ------------
-  - 已安装 Docker，当前终端用户能执行 docker（本次构建机无 docker daemon / docker
-    二进制，故真实 docker load / docker run 未实测，见第 7 节与交付回复的验证清单）。
+  - 已安装 Docker，当前终端用户能执行 docker。
   - Linux / glibc x86_64：自包含归档按 ELF DT_NEEDED 递归闭包展开本机系统库，
     标准路径基于 python:3.12-slim。
   - 镜像二选一存在：第 5 节 A 用 docker build，B 用 docker load -i <tar>。
@@ -117,7 +106,7 @@ ai_comment 容器运行说明（部署侧交付版）
       目的：源码、.env、inbox/、output/ 都在宿主机，容器删掉数据不丢；日志也落在
       该挂载卷内；挂卷会覆盖镜像 L3 同名内容，改代码/脚本无需重建镜像。
       冲突：镜像内置源码被挂卷遮蔽，因此以宿主机源码为准。
-  (4) 端口 / -e TZ：端口解析「命令行 --port > .env 的 AC_HOST_PORT > HOST_PORT >
+  (4) 端口 / -e TZ：端口解析「命令行 --port > HOST_PORT > .env 的 AC_HOST_PORT >
       默认空」，非空才落 -p N:N，宿主侧与容器侧用同一解析值；回显实际值。
       TZ_VALUE="${TZ:-Asia/Shanghai}" → -e TZ=...，回显「时区 : -e TZ=…」。
       目的与冲突见第 6 节；端口与 TZ 都是运行时参数，不进镜像 config。
@@ -157,8 +146,8 @@ ai_comment 容器运行说明（部署侧交付版）
      迁移到容器内路径不变仍可解析。config 写死 User/Env/Cmd/WorkingDir/
      ExposedPorts/Healthcheck；ExposedPorts 为空（无监听端口）；Healthcheck.Test
      为 ["CMD","python3","-m","ai_comment","--check"]。
-     注意：L3 与 codeload 包逐字节一致（仅排除 .env），交付的 run.sh 与
-     how_to_run.txt 是部署侧增强版，放在宿主机项目根，由挂卷覆盖 L3 内同名文件。
+     注意：L3 与 codeload 包逐字节一致（仅排除 .env）；run.sh 与
+     how_to_run.txt 放在宿主机项目根，由挂卷覆盖 L3 内同名文件。
 
 
 6. 端口口径
@@ -168,7 +157,7 @@ ai_comment 容器运行说明（部署侧交付版）
   因此：不写 EXPOSE、默认不产生 -p、Healthcheck 用离线 --check 而非 HTTP 端点；
   也不存在「外部依赖不可达就返回非 200」的端点或聚合型健康端点可误用。
   端口机制仍按五件套实现，仅作调试/端口预留：解析顺序
-    命令行 --port N > .env 的 AC_HOST_PORT > 环境变量 HOST_PORT > 默认（空）
+    命令行 --port N > 环境变量 HOST_PORT > .env 的 AC_HOST_PORT > 默认（空）
   非空时落 -p N:N，且 -e 不注入任何伪造的监听端口键；启动回显打印同一解析值。
   指定 -p 并不意味着应用开始监听，连接该端口不会得到 HTTP 响应，这是与「有
   Web 服务的范本项目」的结构性差异，不是配置错误。
@@ -229,7 +218,7 @@ ai_comment 容器运行说明（部署侧交付版）
   Q: 怎么核对 run.sh 真的拼出了 --user / --security-opt / -v / -p / -e TZ？
      A: 用 fake docker（PATH 前置一个把 "$@" 写入捕获文件的脚本）跑
         ./run.sh --port 18080 schedule 与 SECCOMP_OPT=0 ./run.sh，比对捕获的
-        docker run 参数行与启动回显；本次交付已用该方式验证（见交付回复清单）。
+        docker run 参数行与启动回显。
   Q: output/ 权限错误？
      A: 确认宿主机项目目录属主是 $(id -u):$(id -g)；--user 与之一致即可，
         不要把日志归档路径指到挂载卷外。

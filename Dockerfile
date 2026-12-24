@@ -1,6 +1,5 @@
 # ai_comment 标准 Dockerfile（路径 A：联网 + docker daemon 直接 build）
-# 事实源：yangyu00/ai_comment master 的 codeload 包体（pyproject.toml / requirements.txt / cli.py / Dockerfile）
-# 与仓库自带 Dockerfile 的差异：依赖层单独成层、源码层在后（挂卷 -v <项目根>:/app 会覆盖该层）。
+# 依赖层单独成层、源码层在后（挂卷 -v <项目根>:/app 会覆盖该层）。
 FROM python:3.12-slim
 
 # 调度与文件名内日期按本地时间计算，需要 Asia/Shanghai
@@ -27,7 +26,7 @@ ENV PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
     HOME=/app
 
-# 第 3 节结论：仓库内无 HTTP server / 无监听端口 / 无路由，唯一端口是远端 SFTP 的
+# 仓库内无 HTTP server / 无监听端口 / 无路由，唯一端口是远端 SFTP 的
 # AC_SFTP_PORT 与 AC_MODEL_BASE_URL 中的端口，均为出站连接，故不写 EXPOSE。
 # 健康检查选 --check：只校验配置与路径，不连任何外部服务、不做清理、不创建目录，
 # 不会因 SFTP / 模型服务不可达而误判存活；也不存在「聚合型健康端点」。

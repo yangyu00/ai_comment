@@ -24,7 +24,6 @@ class CommentPayloadTest(unittest.TestCase):
                          {KEY: "中文评语"})
 
     def test_inner_halfwidth_quotes_are_escaped_not_deleted(self):
-        """原 _strip_inner_quotes 会吃掉键名与冒号；修复版必须保留评语原意。"""
         raw = '{"performance_review_comments": "他说"很好"，仍需提升"}'
         self.assertEqual(extract_comment_payload(raw),
                          {KEY: '他说"很好"，仍需提升'})

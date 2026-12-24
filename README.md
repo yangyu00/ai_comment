@@ -14,7 +14,7 @@
 | 业务线 | `profiles/frontline`、`profiles/suixiao`、`profiles/zhixiao` 目录平级，各自持有提示词、契约与预设，共用全部平台能力；常驻启动后三条并行调度 |
 | 配置 | `Settings` 字段只是平台中性兜底；业务默认值由各业务线 `SETTING_DEFAULTS` 单源给出；声明表只写键名与类型；无全局单例，实例由 `cli` 显式下传 |
 | 项目根 | 启动工作目录（`Path.cwd()`）；容器 `-w /app`，裸机在项目根运行 |
-| 依赖 | `requirements.txt` 为唯一事实源，带主版本上界；`pyproject.toml` 动态依赖读取它；容器镜像只装依赖 |
+| 依赖 | `requirements.txt` 为唯一事实源，带主版本上界；`pyproject.toml` 动态依赖读取它；容器镜像分依赖层与源码层（`COPY . /app`） |
 | 数据契约 | 平台 `contract/` 只管空值口径与宽松评语解析；列数、渲染与输出行分别由各业务线 `profiles/<name>/` 持有 |
 | 提示词 | 平台 `prompts/` 只留 `PromptPackage` / `PromptRegistry` 抽象；frontline 的 ai01/ai02 等具体文案与阈值下沉到业务线目录，无按路径动态导入 |
 | 原子性 | 输入 / 输出均用带 PID 的 `.part` 原子写，并发实例不互覆盖，异常均清理半成品 |
@@ -50,6 +50,7 @@
 
 常驻模式下 `schedule_at` 每天在调度时刻唤起批次创建，批次 `trigger_time` = 当天调度时刻 + `AC_DELAY_SECOND`；到达触发时间前的等待由 `sftp_get` 内部完成。所有同步 IO（paramiko、保留期清理）都走 `asyncio.to_thread`，不阻塞事件循环。
 远端输入文件 `F09219{YYYYMMDD}000000.csv` 由上游生成并放到 `AC_REMOTE_INPUT_DIR`，其获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值。`sftp_get` 在 `AC_RETRY_TIMES` 次轮询耗尽后抛 `SftpFetchError`，批次转 `BatchFailedError` 并以退出码 3 结束。属外部依赖。
+`suixiao` / `zhixiao` 的输入 `F09277{YYYYMM}01000000.AVL` / `F09276{YYYYMMDD}000000.AVL` 由上游放到各自 `AC_REMOTE_INPUT_DIR`，获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值；轮询耗尽同样抛 `SftpFetchError`，批次转 `BatchFailedError` 并以退出码 3 结束。属外部依赖。
 
 ---
 
@@ -60,7 +61,7 @@
 ├── pyproject.toml / requirements.txt   # 后者为依赖唯一事实源（带上界）；pandas / aiohttp / paramiko
 ├── .env.example                        # 唯一部署模板，三条业务线共用（AC_PROFILES 启用集合）
 ├── .env.full.example                   # 全量可覆盖项参考清单（业务专属值均注释化）
-├── .gitignore / .dockerignore           # .gitignore 忽略 .env、inbox/、output/、日志与 .part/.tmp 等
+├── .gitignore / .dockerignore           # .gitignore 忽略 inbox/、output/、日志与 .part/.tmp 等
 ├── README.md / how_to_run.txt          # 架构与数据契约 / 容器运行说明
 ├── Dockerfile / run.sh                 # 运行时镜像 / 一键启动脚本
 ├── io_samples/                         # 三条业务线各自的输入 / 输出对照样例
@@ -195,7 +196,7 @@ python -m unittest discover -s tests -v  # 全离线回归
 DETACH=0 ./run.sh schedule        # 前台实时日志
 ```
 
-镜像只装依赖不含源码，默认 CMD 只给出可读提示，必须由 `run.sh` 挂载并指定命令。常驻调度用固定容器名，后台不加 `--rm`（秒退留证）、启动自检、日志归档与轮转、`--restart unless-stopped`；`once` / `cleanup` / `test` / `shell` 使用独立容器名，**常驻调度无需停服**即可补跑，二者互斥由应用内 `fcntl` 文件锁保证（锁被占用时补跑以退出码 3 明确失败，不会静默跳过）。构建与排障细节见 `how_to_run.txt`。
+镜像含依赖层与源码层（`COPY . /app`），`CMD` 为 `python3 -m ai_comment`；`run.sh` 以 `-v <项目根>:/app` 挂卷覆盖源码层并指定命令。常驻调度用固定容器名，后台不加 `--rm`（秒退留证）、启动自检、日志归档与轮转、`--restart unless-stopped`；`once` / `cleanup` / `test` / `shell` 使用独立容器名，**常驻调度无需停服**即可补跑，二者互斥由应用内 `fcntl` 文件锁保证（锁被占用时补跑以退出码 3 明确失败，不会静默跳过）。构建与排障细节见 `how_to_run.txt`。
 
 ---
 
