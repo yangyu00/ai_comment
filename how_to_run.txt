@@ -71,6 +71,12 @@ ai_comment 容器运行说明（本次部署交付）
     注：以上为「部署机反馈 docker load 报 wrong diff id」后的第二次重算值，
     旧值 08389b87… / 3993499e… / 5ed86fbd… 与首次值 4ef498db… / 90799b56…
     全部作废。层 tar 已改为 USTAR 且裁掉结束标记之后的填充（见第 8 节故障复盘）。
+    书写口径：config.rootfs.diff_ids、config 文件名、chain id、层目录名、
+    json.id/parent、repositories 一律为裸 64 位 hex，不带 sha256: 前缀；
+    层目录名等于递推得到的 chain id（不是 diff_id）。
+    本次交付包内附 check_diffid.py：按 Docker daemon 的 Go archive/tar 消费语义
+    逐层复现 diffID 计算，交付前与部署机复验均可直接跑（第 7 节给出命令），
+    退出码 0 表示三层六值全部对齐、1 表示存在会导致 wrong diff id 的层。
 
 1. 前置条件
 ------------
@@ -248,8 +254,23 @@ ai_comment 容器运行说明（本次部署交付）
       补 PYTHONHASHSEED=0 + PYTHONPATH=/app:/opt/deps（等价 WorkingDir=/app 与
       挂卷源码）后成功。这些是等价验证的限定条件，不是归档层缺陷。
 
+  交付前 / 部署机复验的 diffID 等价自查（可复跑命令，不只是结论）：
+    python3 check_diffid.py ai_comment-selfcontained.tar     # 或传解包后的归档目录
+    sha256sum ai_comment-selfcontained.tar                    # 须 = 792d8a63…bf8
+  判据：逐层 go_consumed == len(layer.tar)（EOF 标记之后无字节），且
+        sha256(消费字节流) == sha256(完整文件) == config.rootfs.diff_ids[i]。
+  本次实测六值对照（脚本输出，三层全部通过、退出码 0）：
+    L1 go_consumed=78965248 len=78965248 差=0  消费流=完整文件=diff_ids[0]=e3f393c6…2adb26fe
+    L2 go_consumed=32814080 len=32814080 差=0  消费流=完整文件=diff_ids[1]=c195f865…6263e2a89
+    L3 go_consumed=515072   len=515072   差=0  消费流=完整文件=diff_ids[2]=0c86c337…9d895c654
+    config 文件名 = config 内容哈希 = e561324c…4319703d4；层数 3 == diff_ids 数 3
+  该结果覆盖 docker load 的 apply layer / diffID 校验环节；本机无 daemon 时仅为
+  语义等价证据，真实 docker load 通过与否仍须部署机复验，不得据此宣称已上线可用。
+
   部署机复验命令清单（含区分「可执行文件不存在」与「PT_INTERP 断链」的探活）：
-    docker load -i ai_comment-selfcontained.tar
+    docker load -i ai_comment-selfcontained.tar 2>&1 | tee load.err
+      # 保留报错现场；若出现 wrong diff id ... "sha256:<hex>"，取该 hex 与
+      # 第 0 节 diff_ids 逐位对号即可判定落在哪层（hex 即声明值，不是 daemon 计算值）
     docker image inspect ai_comment:selfcontained \
       --format '{{.Config.Cmd}} {{.Config.WorkingDir}} {{.Config.User}} {{.Config.ExposedPorts}}'
     # 探活 A：可执行文件不存在 vs PT_INTERP 断链（exit 126/127 与 stderr 可区分）
@@ -331,6 +352,19 @@ ai_comment 容器运行说明（本次部署交付）
      A: 确认宿主机项目目录属主是 $(id -u):$(id -g)；--user 与之一致即可，
         不要把日志归档路径指到挂载卷外。
 
+  Q: 交付前怎么自己确认归档不会在 docker load 阶段报 wrong diff id？
+     A: 跑 python3 check_diffid.py ai_comment-selfcontained.tar（随包提供），
+        看三层是否都满足 go_consumed == len(layer.tar) 且
+        sha256(消费流) == sha256(完整文件) == config.diff_ids[i]；退出码 0 才放行。
+        仅核对「diff_ids == sha256(完整 layer.tar 文件)」不算通过 —— 文件与声明
+        可能同时含 EOF 之后的 padding，与 daemon 计算值一起偏差（本次根因）。
+        完整命令与实测六值对照见第 7 节；该自查是语义等价证据，真实 load 仍须复验。
+  Q: 哈希为什么都是裸 hex、层目录名为什么等于 chain id？
+     A: config.rootfs.diff_ids / config 文件名 / chain id / 层目录名 / json.id,parent /
+        repositories 一律裸 64 位 hex，不带 sha256: 前缀（daemon 比较的是裸 hex）；
+        层目录名必须等于 sha256(prev + " " + diff_id) 递推的 chain id，不得沿用
+        diff_id。验证：python3 check_diffid.py 的输出里目录名与第 0 节 chain_ids 逐位对照，
+        再看 manifest.json Layers 与 repositories 顶层 id 是否等于末层 chain id。
   Q: docker load 报 "wrong diff id calculated on extraction" 怎么定位和修？
      A: 该错误发生在 daemon apply 层阶段（截图已先打印 Loaded image:
         ai_comment:selfcontained，说明 manifest/config 解析成功），报错里的
@@ -373,6 +407,13 @@ ai_comment 容器运行说明（本次部署交付）
       chain 3993499e…/6b6a2977…/27b9d7f3…、归档 5ed86fbd… 作废，
       改为 e561324c… / a981811a…/8528128d…/9520ebef… / 792d8a63…），
       第 0 节与本 Q&A 同步更新；重跑 (1)~(7) 全通过，新增 diffID 等价校验通过。
+    * 第 3 次（交付包同步问题，非归档层缺陷）：交付 zip 未同步修订版 v2 要求的
+      可复跑 diffID 自查命令、六值对照、裸 hex 口径，包内也缺 check_diffid.py；
+      且回归实证期间目录内归档曾被错误样本 411f8d61… 覆盖、与本文档第 0 节记录值
+      不符。处理：从交付 zip 解出正确归档复原（现 792d8a63… 与本文档一致），
+      check_diffid.py 纳入交付包，补写第 0 节口径、第 7 节自查命令与六值对照、
+      第 8 节 Q&A，重新打包为 ai_comment_部署交付_修订版.zip，旧 zip 作废。
+      层 tar 未改动，故第 0 节哈希无需重算。
     * 后续若再次失败：仍按上述四步处理，不得只改 run.sh 或文档后宣称修复。
     * 边界声明：归档格式自洽、ldd 绿、离线导入成功、fake docker 参数核对各自
       只覆盖单一环节，不得互相替代、不得组合成「可运行 / 已上线可用」结论。
