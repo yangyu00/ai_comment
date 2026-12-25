@@ -1,4 +1,4 @@
-"""本轮整改回归：契约键不可跨线覆盖、子配置补丁、空闲心跳与状态目录同源（离线）。"""
+"""回归：契约键不可跨线覆盖、子配置补丁、空闲心跳与状态目录同源（离线）。"""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ class ContractFieldTest(unittest.TestCase):
         self.assertIsNone(m["frontline"].update_day_of_month)
 
     def test_blank_contract_override_is_not_an_error(self):
-        """空串不算显式覆盖，避免旧部署里注释化的键误伤启动。"""
+        """空串不算显式覆盖。"""
         s = Settings.from_env({**FULL_ENV, "AC_UPDATE_HOUR": "", "AC_INPUT_PREFIX": "  "})
         self.assertEqual((s.update_hour, s.input_prefix), (19, "F09219"))
 

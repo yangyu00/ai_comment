@@ -24,7 +24,7 @@ def prompt_key(values: list) -> str:
 
 
 # 差异补丁：只写与 PLATFORM_SETTING_DEFAULTS 不同的项，
-# 仍可被同名 AC_* 环境变量覆盖
+# 其中的契约键不接受同名 AC_* 环境变量覆盖（env 中出现即报配置错）
 SETTING_DEFAULTS = {
     "update_hour": 19,
     "update_minute": 55,

@@ -180,8 +180,6 @@ ai_comment 容器运行说明
   AC_MODEL_BASE_URL 中的端口都是出站对端端口；Dockerfile 不写 EXPOSE，
   run.sh 不解析 --port / PORT / AC_EXPOSE_PORT，也不产生 -p 与「端口」回显。
   HEALTHCHECK 探 PID 1 存活 + 状态心跳、不探端口；离线自检仍用 ./run.sh check。
-  -e TZ 属运行时公共段：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" →
-  回显「时区 : -e TZ=…」，与端口无关。
 
 7. 进程结构与启动后自检
 ------------------------
