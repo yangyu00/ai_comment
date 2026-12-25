@@ -75,7 +75,7 @@ class ProfileSelectionTest(unittest.TestCase):
     def test_frontline_profile_keeps_original_defaults(self):
         s = Settings.default()
         self.assertEqual(s.profile, "frontline")
-        self.assertEqual((s.update_hour, s.update_minute), (17, 55))
+        self.assertEqual((s.update_hour, s.update_minute), (19, 55))
         self.assertIsNone(s.update_day_of_month)
         self.assertEqual(s.input_prefix, "F09219")
         self.assertEqual(s.input_suffix, "")

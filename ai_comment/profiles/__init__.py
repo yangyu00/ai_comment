@@ -14,9 +14,9 @@
 * 一组**差异补丁** ``SETTING_DEFAULTS``（只写与平台公共默认不同的项）。
 
 平台公共默认集中在 ``config/defaults.py`` 的 ``PLATFORM_SETTING_DEFAULTS``，
-业务线只声明差异，``Settings.from_env`` 按「dataclass 中性兜底 → 平台公共默认
-→ 业务差异补丁 → 同名 AC_* 环境变量」逐层合并。dataclass 字段本身只是最底层的
-中性兜底，不含任何业务线专属值。这样 ``profiles`` 不反向依赖 ``config``，
+业务线只声明差异，``Settings.from_env`` 按「平台公共默认 → 业务差异补丁
+→ 同名 AC_* 环境变量」逐层合并。三个配置 dataclass 的字段默认值直接引用
+``config/defaults.py`` 的同一张表，不含任何业务线专属值。这样 ``profiles`` 不反向依赖 ``config``，
 平台默认值也不再寄居在业务线包里。
 
 ``Profile`` 只描述上述四项差异，不承载任何 IO。config / clients / pipeline /

@@ -25,6 +25,7 @@ import calendar
 import logging
 import sys
 import threading
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -34,7 +35,7 @@ from .config.env import apply_env_file
 from .config.settings import ConfigurationError, Settings, resolve_profiles
 from .runtime import lock as file_lock
 from .runtime.logging_conf import configure_logging
-from .runtime.retention import cleanup
+from .runtime.retention import TMP_MAX_AGE_SECONDS, cleanup
 from .runtime.scheduler import SequentialTaskScheduler, schedule_at
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,17 @@ CATCH_UP_MAX_LATE_SECONDS = 3 * 24 * 3600
 
 # 进程内批次互斥按业务线隔离：三条业务线可并行，同一业务线不重叠
 _SCHEDULE_LOCKS: dict[str, asyncio.Lock] = {}
+
+# 进程级模型并发总闸：由 run() 在事件循环内显式创建，经 ContextVar 下发到
+# 每个批次的 transport_config（与 CANCEL_EVENT / FETCH_DEADLINE 同一注入口径）。
+# asyncio.gather 的子任务继承父 context，因此三条业务线共享同一个信号量，
+# 峰值并发不再等于「线数 × 每条线自己的 MODEL_CONCURRENCY」。
+_MODEL_SEMAPHORE: ContextVar = ContextVar("ai_comment_global_model_semaphore", default=None)
+
+
+def global_model_concurrency(settings_map: dict[str, Settings]) -> int:
+    """总闸上限取各线配置的最大值：单线可调大，多线仍共享一个上限。"""
+    return max((s.model_concurrency for s in settings_map.values()), default=1)
 
 
 def _lock_for(profile: str) -> asyncio.Lock:
@@ -133,6 +145,9 @@ def _task_pipeline(settings: Settings, trigger_time: datetime,
     if fetch_deadline is not None:
         # 取数在截止前主动收尾，给回传重试与清理留足余量
         cfg["FETCH_DEADLINE"] = fetch_deadline
+    semaphore = _MODEL_SEMAPHORE.get()
+    if semaphore is not None:
+        cfg["GLOBAL_SEMAPHORE"] = semaphore
     return [
         (sftp_get, (cfg,), {}),
         (ai_comment, (cfg,), {}),
@@ -198,7 +213,15 @@ async def _run_batch_cycle(settings: Settings) -> None:
         finally:
             cancel_event.set()  # 阻止残留线程再启动 SFTP IO / 落正式远端名
             try:
-                await asyncio.to_thread(cleanup, settings)  # 常驻也每日清理
+                # 常驻收尾只回收本线残留；保护窗口与本线批次预算挂钩（上限 24h），
+                # 避免并行常驻时 A 线收尾删掉 B 线仍在写的半成品。
+                await asyncio.to_thread(
+                    cleanup, settings,
+                    tmp_max_age_seconds=max(
+                        TMP_MAX_AGE_SECONDS,
+                        min(compute_batch_budget(settings), 24 * 3600)),
+                    tmp_scope="profile",
+                )
             except Exception as exc:
                 logger.warning("[%s] 常驻清理失败: %s", settings.profile, exc)
             await asyncio.to_thread(file_lock.release, fd)
@@ -283,6 +306,7 @@ async def run_all_scheduled(settings_map: dict[str, Settings]) -> None:
 
 
 async def run(settings_map: dict[str, Settings], args: argparse.Namespace) -> None:
+    _MODEL_SEMAPHORE.set(asyncio.Semaphore(global_model_concurrency(settings_map)))
     if args.check:
         targets = [settings_map[args.profile]] if args.profile else list(settings_map.values())
         now = datetime.now()

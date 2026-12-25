@@ -23,7 +23,7 @@ FULL_ENV = {
 class SettingsTest(unittest.TestCase):
     def test_defaults_and_paths(self):
         s = Settings.default()
-        self.assertEqual((s.update_hour, s.update_minute, s.update_second), (17, 55, 0))
+        self.assertEqual((s.update_hour, s.update_minute, s.update_second), (19, 55, 0))
         self.assertEqual(s.batch_size, 12)
         self.assertEqual(s.type_ids, DEFAULT_TYPE_IDS)
         self.assertEqual(s.local_input_dir.name, "inbox")
@@ -92,7 +92,7 @@ class SettingsTest(unittest.TestCase):
     def test_trigger_time(self):
         s = Settings.from_env(FULL_ENV)
         self.assertEqual(s.trigger_time(datetime(2025, 12, 21, 9, 30)),
-                         datetime(2025, 12, 21, 18, 0, 0))
+                         datetime(2025, 12, 21, 20, 0, 0))
 
     def test_validate_requires_six_credentials(self):
         with self.assertRaises(ConfigurationError) as ctx:

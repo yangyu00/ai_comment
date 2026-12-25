@@ -14,6 +14,8 @@
 
 回传与本地原子写同口径：先 put 到带 PID 的 ``.part``，取消检查通过后才
 rename 成正式远端文件名，避免超时取消的残留线程留下半截文件被下游定长解析。
+远端 ``.part`` 残留不由本地保留期清理回收（``retention.cleanup`` 只扫本地
+inbox/ 与 output/），需要远端侧的保留策略 / 运维处理；它不会被下游定长解析误认。
 """
 
 from __future__ import annotations
@@ -114,7 +116,7 @@ def upload(ssh, local_path: str, remote_path: str, cancel_check=None) -> bool:
             try:
                 sftp.remove(part)
             except IOError:
-                pass  # 残留 .part 由保留期清理兜底，不冒充正式文件
+                pass  # 远端残留不由本地清理回收，不冒充正式文件
             return False
         sftp.rename(part, remote_path)
     finally:

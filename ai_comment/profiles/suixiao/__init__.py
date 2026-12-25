@@ -6,7 +6,7 @@
 * 静态提示词包 sx01；
 * 4 列输入输出契约与宽松评语解析；
 * 月度文件名时间戳 ``{YYYYMM}01000000``、输入后缀 AVL、输出后缀 csv；
-* 一组 ``SETTING_DEFAULTS`` 差异补丁（平台公共默认见 ``profiles/__init__.py``）。
+* 一组 ``SETTING_DEFAULTS`` 差异补丁（平台公共默认见 ``config/defaults.py``）。
 
 凭据统一走 ``AC_SFTP_*`` / ``AC_MODEL_*`` 环境变量与项目根 .env。
 """
@@ -36,7 +36,7 @@ def prompt_key(values: list) -> str:
     return PROMPT_KEY
 
 
-# 差异补丁：只写与平台公共默认 / dataclass 中性兜底不同的项
+# 差异补丁：只写与平台公共默认不同的项
 SETTING_DEFAULTS = {
     "update_day_of_month": 2,
     "type_ids": frozenset({PROMPT_KEY}),

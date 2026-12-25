@@ -4,12 +4,13 @@ ai_comment 容器运行说明
 0. 文档口径与唯一事实源
 ------------------------
   唯一事实源：本次按顺序命中的 ① https://codeload.github.com/yangyu00/ai_comment/tar.gz/refs/heads/master
-  （HTTP 200、合法 gzip、解压后有文件；103,458 字节，78 个文件）与本机实测结果。
-  下文端口/路径/依赖名/命令全部以包体内文件为准。
+  （HTTP 200、合法 gzip、解压后有文件）与本机实测结果；不写死包体字节数，避免归档变动后口径漂移。
+  下文路径/依赖名/命令全部以包体内文件为准。
 
   包体判定：Python >= 3.11 的批处理常驻服务，入口 python3 -m ai_comment（ai_comment/__main__.py、
-  cli.py）；依赖唯一事实源 requirements.txt：pandas>=1.5,<3 / aiohttp>=3.8,<4 /
-  paramiko>=2.12,<4；pyproject.toml 用 dynamic 读取 ai_comment/__init__.py 的 __version__=0.8.0。
+  cli.py）；依赖唯一事实源 requirements.txt：aiohttp>=3.8,<4 / paramiko>=2.12,<4
+  （TSV 读取用标准库 csv）；pyproject.toml 用 dynamic 读取 ai_comment/__init__.py 的
+  __version__=0.8.0。
   cli.py 提供 --once / --spec / --cleanup-only / --check / --profile / --env-file /
   --no-env-file / --log-level；常驻用 asyncio.gather 同时调度 AC_PROFILES 的全部业务线
   （默认 frontline,suixiao,zhixiao），每条线由独立监督循环做异常隔离。
@@ -18,12 +19,13 @@ ai_comment 容器运行说明
   --check / --once / --cleanup-only / unittest 等 CLI 路径与文件流水线。
   工作目录 /app（与仓库 Dockerfile 的 WORKDIR 一致）；
   Settings.PROJECT_ROOT = Path.cwd()，.env、inbox/、output/ 都按它解析。
-  健康检查取 --check：只校验配置与路径，不连任何外部服务，不会因 SFTP / 模型服务不可达
-  返回非 200 等价的失败；也不存在「聚合型健康端点」需要复核。
+  HEALTHCHECK 只探 PID 1 是否仍为 ai_comment 常驻进程，不探外部依赖与批次进度；
+  ./run.sh check 是离线配置自检（不连外部服务），二者口径不同；不存在聚合型健康端点。
 
   源码层裁剪与挂卷口径：
-    * 源码层按 .dockerignore 裁剪（74 个文件入镜像，4 个被排除：.env、
-      .env.full.example、.gitignore、.idea/.gitignore），运行以挂卷内的完整项目根为准。
+    * 源码层按 .dockerignore 裁剪（72 个文件入镜像，5 个被排除：.env、
+      .env.full.example、.gitignore、.idea/.gitignore、.github/workflows/tests.yml），
+      运行以挂卷内的完整项目根为准。
 
 1. 前置条件
 ------------
@@ -37,7 +39,8 @@ ai_comment 容器运行说明
   cp .env.example .env && vi .env       # 唯一部署模板（三条业务线共用）
   .env.example 与 .env.full.example 只含占位/参考值；包体内另有一份 .env（非占位值）。
   .env 放在项目根，由 -v <项目根>:/app 提供，config/env.py 启动时读取一次；改完必须重启
-  容器，或者完全不建 .env，用 docker run -e 逐项注入同名键。
+  容器，或者完全不建 .env，用 docker run -e 逐项注入同名键。.gitignore 已忽略 .env，
+  运行期实配不随模板进版本控制，模板与实配分离。
 
   6 项必填凭据（缺失时 Settings.validate() 抛 ConfigurationError、cli.main() 返回退出码 2）：
     AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD
@@ -47,7 +50,7 @@ ai_comment 容器运行说明
     AC_UPLOAD_RETRY_TIMES=3 / AC_UPLOAD_INTERVAL_SECONDS=60、AC_MODEL_CONCURRENCY=12、
     AC_CATCH_UP_ON_START=true、AC_RETENTION_DAYS=30、AC_MAX_EMPTY_COMMENT_RATIO=0.2，
   其余 AC_* 见包体 .env.full.example 与 README 第 4 节。
-  优先级：进程环境变量 > .env > 平台公共默认 + 业务线差异补丁 > dataclass 兜底。
+  优先级：进程环境变量 > .env > 业务线差异补丁 > 平台公共默认（config/defaults.py 单源）。
   TZ 由 run.sh 的 -e TZ=Asia/Shanghai 注入（可用 TZ 环境变量覆盖），不是 AC_* 键。
 
 3. 用 run.sh 启动
@@ -61,7 +64,6 @@ ai_comment 容器运行说明
     ./run.sh                        # schedule 默认：后台常驻，全部启用业务线
     ./run.sh all                    # 同上（别名）
     DETACH=0 ./run.sh schedule      # 前台实时日志
-    ./run.sh --port 18080 schedule  # 强制端口口径（见第 7 节；应用无监听）
     ./run.sh once 2025-12-21 --profile frontline --spec 2
     ./run.sh once 2025-12-01 --profile=suixiao --spec 2   # --profile= 同样可用
     ./run.sh check                  # 离线自检，可加 --profile suixiao
@@ -76,7 +78,7 @@ ai_comment 容器运行说明
 
   环境变量（与 usage() 一一对应）：
     IMAGE / CONTAINER_NAME / WORKING_DIR / PROJECT_ROOT_OVERRIDE / DETACH /
-    SECCOMP_OPT / PORT / TZ / STARTUP_CHECK_SECONDS / AC_RUN_LOG /
+    SECCOMP_OPT / TZ / STARTUP_CHECK_SECONDS / AC_RUN_LOG /
     RUN_LOG_MAX_BYTES / RESTART_POLICY / DOCKER_LOG_LIMIT /
     DOCKER_LOG_MAX_SIZE / DOCKER_LOG_MAX_FILE
     STARTUP_CHECK_SECONDS=0 ./run.sh   # 关闭启动后秒退自检
@@ -122,15 +124,11 @@ ai_comment 容器运行说明
   (4) -e TZ：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" → 回显
       「时区 : -e TZ=…」。目的：文件名日期与调度时刻按进程本地时间计算，容器与裸机
       保持一致；冲突：与 .env 里的 AC_* 键无关，不写进镜像 config 的凭据部分。
-  (5) 端口：PORT_VALUE 解析（见第 7 节）→ -p "${PORT_VALUE}:${PORT_VALUE}" 与
-      -e "AC_EXPOSE_PORT=${PORT_VALUE}"（默认空则都不落位）→ 回显「端口 : …」。
-      目的：-p 映射与进程监听口径用同一个解析值；冲突：本项目无监听端口，强制给值
-      时 -p 只是部署侧映射，不会让应用开始监听，且 AC_EXPOSE_PORT 应用不读取。
-  (6) 落位生效范围：以上全部在 DOCKER_ARGS 公共段，后台、前台、一次性任务全部生效；
+  (5) 落位生效范围：以上全部在 DOCKER_ARGS 公共段，后台、前台、一次性任务全部生效；
       启动回显逐项打印实际值，便于与 fake docker 捕获的 docker run 参数行核对
       （第 8 节 Q&A 给出验证方式）。
 
-  绕过 run.sh 的等价命令（必须带齐参数；以 schedule 为例，无端口默认）：
+  绕过 run.sh 的等价命令（必须带齐参数；以 schedule 为例）：
     docker run -d --name ai_comment \
       --user "$(id -u):$(id -g)" \
       --security-opt seccomp=unconfined \
@@ -138,14 +136,13 @@ ai_comment 容器运行说明
       -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e TZ=Asia/Shanghai \
       --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 \
       ai_comment:runtime-selfcontained python3 -m ai_comment
-  若显式给了端口，须另加 -p 18080:18080 -e AC_EXPOSE_PORT=18080；
   前台把 -d/--restart/--log-opt 换成 --rm -i [-t]。
 
 5. 自行构建或导入镜像（两条路径各自适用场景）
 ----------------------------------------------
   路径 A｜标准 Dockerfile（联网 + daemon 直接 build）：
     适用：开发/CI 有可达镜像仓库与 PyPI 源、可接受每次 build 解析依赖；
-    依赖层单独成层、源码层在后；HEALTHCHECK 用 --check；无 EXPOSE。
+    依赖层单独成层、源码层在后；HEALTHCHECK 探 PID 1 存活；无 EXPOSE。
       docker build -t ai_comment:runtime-selfcontained .
       ./run.sh
     基础镜像 python:3.12-slim，需 apt 装 tzdata、pip 装 requirements.txt。
@@ -156,19 +153,14 @@ ai_comment 容器运行说明
       ./run.sh
     两条路径都按 -v <项目根>:/app 运行，容器内以宿主机源码为准，改代码/脚本无需重建镜像。
 
-6. 端口口径
-------------
+6. 端口口径（无监听、无映射）
+------------------------------
   本项目无 HTTP server、无监听端口、无路由：AC_SFTP_PORT（默认 22）与
-  AC_MODEL_BASE_URL 中的端口都是出站对端端口；Dockerfile 不写 EXPOSE。
-  默认不产生 -p，Healthcheck 也不探端口。
-  端口解析（命令行 > .env > 默认）由 run.sh 实现：
-    --port 18080  >  PORT=18080  >  <项目根>/.env 的 AC_EXPOSE_PORT=…  >  默认空
-  非空时 DOCKER_ARGS 同时落位 -p "${PORT_VALUE}:${PORT_VALUE}" 与
-  -e "AC_EXPOSE_PORT=${PORT_VALUE}"，同一个解析值，回显「端口 : -p … + -e …」；
-  合法性校验 1~65535，非法直接退出码 2。AC_EXPOSE_PORT 是部署侧口径，应用不读取；
-  即便强制映射，应用也不会因此开始监听，仅用于编排层/未来接入监听时口径一致。
-  -e TZ 属同一公共段：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" →
-  回显「时区 : -e TZ=…」，与端口解析互不干扰。
+  AC_MODEL_BASE_URL 中的端口都是出站对端端口；Dockerfile 不写 EXPOSE，
+  run.sh 不再解析 --port / PORT / AC_EXPOSE_PORT，也不产生 -p 与「端口」回显。
+  HEALTHCHECK 探 PID 1 存活、不探端口；离线自检仍用 ./run.sh check。
+  -e TZ 属运行时公共段：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" →
+  回显「时区 : -e TZ=…」，与端口无关。
 
 7. 进程结构与启动后自检
 ------------------------
@@ -183,14 +175,15 @@ ai_comment 容器运行说明
   启动后自检：
     ./run.sh check                       # 三条启用业务线各打印一行「配置自检通过」
     ./run.sh cli --check --profile suixiao
-    ./run.sh exec python3 -c 'import pandas,aiohttp,paramiko;print("deps ok")'
-    ./run.sh test                        # 离线回归（挂卷口径下应为 216 项 OK）
+    ./run.sh exec python3 -c 'import aiohttp,paramiko;print("deps ok")'
+    ./run.sh test                        # 离线回归（挂卷口径下应为 220 项 OK）
     ./run.sh logs / less output/run.log  # 秒退排查
     docker inspect -f '{{.State.Health.Status}} {{.State.Status}}' ai_comment
   外部依赖（SFTP 主机、OpenAI 兼容模型服务）不可达时，--once 全链路业务接口无法
   实测；--check 与 unittest 不连外部服务，是离线启动验证口径。
   STARTUP_CHECK_SECONDS 自检 + RestartCount 崩溃循环告警由 run.sh 完成，
-  HEALTHCHECK 由 daemon 每 60s 执行一次 --check（镜像内自带，不依赖外部服务）。
+  HEALTHCHECK 由 daemon 每 60s 检查 PID 1 命令行是否仍为 ai_comment（只探进程存活，
+  不探 SFTP / 模型可达性与批次进度；批次失败靠退出码、日志与编排层告警暴露）。
 
 8. 常见问题 Q&A（含验证方式）
 -----------------------------
@@ -212,11 +205,10 @@ ai_comment 容器运行说明
         .dockerignore 排除 .env/.env.*（仅保留 .env.example）。
         验证：./run.sh exec python3 -c
         'import os;print([k for k in os.environ if k.startswith("AC_")])'。
-  Q: 端口为什么没有？-p 会不会漏配？
-     A: 应用无监听端口，默认空 => 无 -p、无 EXPOSE；若编排层需要口径，
-        ./run.sh --port 18080 schedule 会落位 -p 18080:18080 与
-        -e AC_EXPOSE_PORT=18080 并回显，优先级 --port > PORT > .env > 默认。
-        验证：看回显「端口 : …」或第 8 节的 fake docker 参数行。
+  Q: 端口参数与 -p 映射去哪了？
+     A: 应用无监听端口，原先预留的 --port / PORT / AC_EXPOSE_PORT 解析与 -p 落位
+        已作为死代码移除；Dockerfile 不写 EXPOSE，默认也无 -p，不会漏配。
+        验证：./run.sh help 与第 8 节的 fake docker 参数行。
   Q: 启动秒退 / 缺配置？
      A: ./run.sh logs 或 less output/run.log；退出码 2 打印缺少的键名；
         ./run.sh check 可提前自检（strict=False，不要求凭据）；修完 ./run.sh stop
@@ -236,12 +228,11 @@ ai_comment 容器运行说明
      A: 调度器把任务异常统一包成 BatchFailedError，但 cli._classify_failure()
         沿 cause / __cause__ 链找出 SftpConnectionError 根因，仍按 2 返回；
         DNS 抖动、超时、拒连等临时故障归 RemoteNotReadyError，按预算平稳重试。
-  Q: 怎么核对 run.sh 真的拼出了 --user / --security-opt / -v / -p / -e TZ？
+  Q: 怎么核对 run.sh 真的拼出了 --user / --security-opt / -v / -e TZ？
      A: 用 fake docker（PATH 前置一个把 "$@" 写入捕获文件的脚本）跑
-        ./run.sh schedule、SECCOMP_OPT=0 ./run.sh、
-        ./run.sh --port 18080 schedule，比对捕获的 docker run 参数行与启动回显；
-        等价绕过命令见第 4 节，必须带齐同一组 -v / --user / --security-opt /
-        -e TZ（有端口时再加 -p）。
+        ./run.sh schedule 与 SECCOMP_OPT=0 ./run.sh，比对捕获的 docker run 参数行
+        与启动回显；等价绕过命令见第 4 节，必须带齐同一组 -v / --user /
+        --security-opt / -e TZ。
   Q: 路径 A 与路径 B 怎么选？
      A: 有可达镜像仓库/PyPI 源且要迭代依赖 => 路径 A 直接 build；离线内网、
         仓库不可达、要求 load 后即可 run => 路径 B 的 ai_comment-selfcontained.tar。

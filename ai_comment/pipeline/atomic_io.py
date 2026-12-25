@@ -43,12 +43,22 @@ def atomic_text_write(path):
         raise
 
 
-def atomic_download(fetch_to_part, target) -> None:
-    """fetch_to_part(part_path) 写临时文件，成功后原子替换到 target。"""
+def atomic_download(fetch_to_part, target, cancel_check=None) -> bool:
+    """fetch_to_part(part_path) 写临时文件，成功后原子替换到 target。
+
+    已启动的同步 IO 无法中断，但下载完成、``os.replace`` 之前会再查一次取消：
+    批次超期取消时只删除 .part，绝不把半成品 / 陈旧输入落为正式文件。
+    返回是否真的完成了替换。
+    """
     tmp = part_path(target)
     try:
         fetch_to_part(tmp)
+        if cancel_check is not None and cancel_check():
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            return False
         os.replace(tmp, target)
+        return True
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)

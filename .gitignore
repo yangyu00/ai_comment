@@ -7,6 +7,7 @@ __pycache__/
 .pytest_cache/
 inbox/
 output/
+.env
 *.log
 *.part
 *.tmp

@@ -1,7 +1,7 @@
 """集中配置：平台默认值、路径工厂与任务配置投影。
 
-- ``Settings`` 的字段默认值只是**平台中性兜底**（不含任何业务线专属值）；
-  平台公共默认由 ``config/defaults.py`` 的 ``PLATFORM_SETTING_DEFAULTS`` 单源给出，
+- ``Settings`` 及其两个子配置的字段默认值直接引用 ``config/defaults.py`` 的
+  ``PLATFORM_SETTING_DEFAULTS``（唯一事实源，不含任何业务线专属值）；
   命名、调度、轮询、身份标识等业务差异由 ``profiles/<name>/`` 的 ``SETTING_DEFAULTS`` 差异补丁
   给出，``from_env()`` 逐层合并，同名 ``AC_*`` 仍为最高优先级。
 - ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
@@ -36,7 +36,7 @@ class ConfigurationError(RuntimeError):
 @dataclass(frozen=True)
 class SftpSettings:
     host: str = ""
-    port: int = 22
+    port: int = PLATFORM_SETTING_DEFAULTS["sftp_port"]
     username: str = ""
     password: str = ""
 
@@ -46,55 +46,55 @@ class ModelSettings:
     base_url: str = ""
     name: str = ""
     api_key: str = ""
-    temperature: float = 0.0
-    timeout_seconds: float = 120.0
-    max_retries: int = 3
+    temperature: float = PLATFORM_SETTING_DEFAULTS["model_temperature"]
+    timeout_seconds: float = PLATFORM_SETTING_DEFAULTS["model_timeout_seconds"]
+    max_retries: int = PLATFORM_SETTING_DEFAULTS["model_max_retries"]
 
 
 @dataclass(frozen=True)
 class Settings:
     # 业务线：frontline（默认）| suixiao | zhixiao；业务差异由 profile 预设给出
     profile: str = DEFAULT_PROFILE
-    input_suffix: str = ""      # 空 = 回落 file_main_suffix
-    output_suffix: str = ""     # 空 = 回落 file_main_suffix
+    input_suffix: str = PLATFORM_SETTING_DEFAULTS["input_suffix"]      # 空 = 回落 file_main_suffix
+    output_suffix: str = PLATFORM_SETTING_DEFAULTS["output_suffix"]     # 空 = 回落 file_main_suffix
 
-    # 平台中性兜底值；from_env() 会用平台公共默认 + 当前业务线差异补丁覆盖
+    # 平台公共默认（引用 defaults.py 单源）；from_env() 再叠业务线差异补丁与 AC_* 覆盖
     update_hour: int = 0
     update_minute: int = 0
-    update_second: int = 0
-    update_day_of_month: Optional[int] = None
-    delay_second: int = 0
+    update_second: int = PLATFORM_SETTING_DEFAULTS["update_second"]
+    update_day_of_month: Optional[int] = PLATFORM_SETTING_DEFAULTS["update_day_of_month"]
+    delay_second: int = PLATFORM_SETTING_DEFAULTS["delay_second"]
 
     type_ids: frozenset = frozenset()
-    batch_size: int = 1
+    batch_size: int = PLATFORM_SETTING_DEFAULTS["batch_size"]
 
     # 文件命名契约（下游按位置解析，勿随意修改）
     input_prefix: str = ""
     output_prefix_csv: str = ""
-    file_main_suffix: str = "csv"
+    file_main_suffix: str = PLATFORM_SETTING_DEFAULTS["file_main_suffix"]
     local_input_dir: Path = PROJECT_ROOT / "inbox"
     local_output_dir: Path = PROJECT_ROOT / "output"
     remote_input_dir: str = ""
     remote_output_dir: str = ""
-    interval_seconds: int = 600
-    retry_times: int = 120
+    interval_seconds: int = PLATFORM_SETTING_DEFAULTS["interval_seconds"]
+    retry_times: int = PLATFORM_SETTING_DEFAULTS["retry_times"]
 
     # 回传侧独立的重试预算（与取数预算解耦，避免一次网络抖动就人工介入）
-    upload_retry_times: int = 3
-    upload_interval_seconds: int = 60
+    upload_retry_times: int = PLATFORM_SETTING_DEFAULTS["upload_retry_times"]
+    upload_interval_seconds: int = PLATFORM_SETTING_DEFAULTS["upload_interval_seconds"]
 
     # 模型侧并发上限：与分块行数解耦，避免调大 batch_size 压垮模型服务
-    model_concurrency: int = 12
+    model_concurrency: int = PLATFORM_SETTING_DEFAULTS["model_concurrency"]
 
     # 月度业务线启动时检测「本窗口已过触发时刻但产物缺失」并立即补跑一次
-    catch_up_on_start: bool = True
+    catch_up_on_start: bool = PLATFORM_SETTING_DEFAULTS["catch_up_on_start"]
 
     # 保留期清理
-    retention_days: int = 30
-    retention_dry_run: bool = False
+    retention_days: int = PLATFORM_SETTING_DEFAULTS["retention_days"]
+    retention_dry_run: bool = PLATFORM_SETTING_DEFAULTS["retention_dry_run"]
 
     # 模型侧故障保护：空评语占比超过该比例即判批次失败（0~1）
-    max_empty_comment_ratio: float = 0.2
+    max_empty_comment_ratio: float = PLATFORM_SETTING_DEFAULTS["max_empty_comment_ratio"]
 
     sftp: SftpSettings = field(default_factory=SftpSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
@@ -201,7 +201,7 @@ class Settings:
                  profile: Optional[str] = None) -> "Settings":
         """构造单条业务线的配置实例。
 
-        合并顺序：dataclass 中性兜底 → 平台公共默认 → 业务线差异补丁 →
+        合并顺序：平台公共默认（dataclass 字段默认值引用 defaults.py）→ 业务线差异补丁 →
         同名 ``AC_*`` 环境变量（最高优先级）。``profile`` 由平台常驻调度显式注入，
         ``AC_PROFILE`` 仍可用于单实例构造（``--check`` / ``--once`` 定位与离线测试）。
         凭据等平台级配置始终来自同一份 env。

@@ -60,7 +60,7 @@ class ProfileSelectionTest(unittest.TestCase):
 
     def test_zhixiao_preset_matches_original_config(self):
         s = Settings.from_env({"AC_PROFILE": "zhixiao"})
-        self.assertEqual((s.update_hour, s.update_minute, s.update_second), (17, 0, 0))
+        self.assertEqual((s.update_hour, s.update_minute, s.update_second), (19, 0, 0))
         self.assertIsNone(s.update_day_of_month)
         self.assertEqual(s.delay_second, 300)
         self.assertEqual(s.type_ids, frozenset({"zx01"}))
@@ -76,7 +76,7 @@ class ProfileSelectionTest(unittest.TestCase):
 
     def test_other_profiles_unchanged(self):
         self.assertEqual(Settings.default().input_prefix, "F09219")
-        self.assertEqual(Settings.default().update_hour, 17)
+        self.assertEqual(Settings.default().update_hour, 19)
         suixiao = Settings.from_env({"AC_PROFILE": "suixiao"})
         self.assertEqual(suixiao.input_prefix, "F09277")
         self.assertEqual(suixiao.update_day_of_month, 2)
@@ -120,7 +120,7 @@ class ZhixiaoNamingTest(unittest.TestCase):
 
     def test_trigger_time(self):
         self.assertEqual(self.s.trigger_time(datetime(2025, 12, 21, 9, 30)),
-                         datetime(2025, 12, 21, 17, 5, 0))
+                         datetime(2025, 12, 21, 19, 5, 0))
 
 
 class ZhixiaoPromptTest(unittest.TestCase):

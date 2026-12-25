@@ -5,7 +5,7 @@ ai01 / ai02 提示词、20 列契约与三段式渲染由本目录持有；平�
 日志、锁、原子写与清理等公共能力。
 
 这里只描述差异：静态提示词包、20 列数据契约、按日文件名时间戳，以及一组
-``SETTING_DEFAULTS`` 差异补丁（平台公共默认见 ``profiles/__init__.py``）。
+``SETTING_DEFAULTS`` 差异补丁（平台公共默认见 ``config/defaults.py``）。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def prompt_key(values: list) -> str:
     return str(values[-1]).replace("\\", "")
 
 
-# 差异补丁：只写与 PLATFORM_SETTING_DEFAULTS / dataclass 中性兜底不同的项，
+# 差异补丁：只写与 PLATFORM_SETTING_DEFAULTS 不同的项，
 # 仍可被同名 AC_* 环境变量覆盖
 SETTING_DEFAULTS = {
     "update_hour": 19,

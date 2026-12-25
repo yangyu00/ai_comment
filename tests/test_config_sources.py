@@ -2,15 +2,35 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
 import sys
 import unittest
-from pathlib import Path
 
+from ai_comment.clients.model_client import ModelClient
 from ai_comment.config import settings as sm
+from ai_comment.config.defaults import PLATFORM_SETTING_DEFAULTS
 from ai_comment.config.settings import PROJECT_ROOT, Settings
+from ai_comment.contract.text_comment_output import TextCommentOutput
+from ai_comment.pipeline import atomic_io, fetch, upload
+from ai_comment.pipeline.generate import PipelineResultError, ai_comment
+from ai_comment.profiles import PROFILE_NAMES, get_profile
+from ai_comment.profiles.suixiao.contract import SxQaOutput
+from ai_comment.profiles.zhixiao.contract import ZxQaOutput
 from ai_comment.prompts.base import PromptPackage
 
+
+
 ROOT = Path(__file__).resolve().parent.parent
+FULL_ENV = {
+    "AC_SFTP_HOST": "sftp.example",
+    "AC_SFTP_USER": "user",
+    "AC_SFTP_PASSWORD": "pwd",
+    "AC_MODEL_BASE_URL": "http://model/v1/chat/completions",
+    "AC_MODEL_NAME": "Qwen",
+    "AC_MODEL_KEY": "key",
+}
+
 
 
 class SingleSourceTest(unittest.TestCase):
@@ -111,6 +131,98 @@ class SingleSourceTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotIn("from ai_comment.profiles.", source.read_text(encoding="utf-8"))
         self.assertTrue((ROOT / "ai_comment" / "contract" / "comment_payload.py").is_file())
+
+
+# ---- 由按轮次归档的测试文件归并而来（按模块归属）----
+TRIGGER = datetime(2025, 12, 21)
+
+class ConcurrencyAndLayeringTest(unittest.TestCase):
+    def test_model_client_uses_configured_concurrency(self):
+        cfg = Settings.from_env({"AC_MODEL_CONCURRENCY": "4"}).transport_config(TRIGGER)
+        self.assertEqual(cfg["MODEL_CONCURRENCY"], 4)
+        client = ModelClient(cfg)
+        self.assertEqual(client._semaphore._value, 4)
+
+    def test_transport_config_carries_new_keys(self):
+        cfg = Settings.default().transport_config(TRIGGER)
+        for key in ("UPLOAD_RETRY_TIMES", "UPLOAD_INTERVAL_SECONDS",
+                    "MODEL_CONCURRENCY", "EXPECTED_INPUT_COLUMNS"):
+            with self.subTest(key=key):
+                self.assertIn(key, cfg)
+
+    def test_platform_defaults_live_in_config(self):
+        source = Path(sm.__file__).read_text(encoding="utf-8")
+        self.assertIn("from .defaults import PLATFORM_SETTING_DEFAULTS", source)
+        self.assertTrue((ROOT / "ai_comment" / "config" / "defaults.py").is_file())
+        profiles = (ROOT / "ai_comment" / "profiles" / "__init__.py").read_text(encoding="utf-8")
+        self.assertNotIn("ai_comment.config", profiles)
+
+    def test_new_validation_rules(self):
+        for key, value in (("AC_UPLOAD_RETRY_TIMES", "0"),
+                           ("AC_UPLOAD_INTERVAL_SECONDS", "0"),
+                           ("AC_MODEL_CONCURRENCY", "0")):
+            with self.subTest(key=key):
+                with self.assertRaises(sm.ConfigurationError) as ctx:
+                    Settings.from_env({**FULL_ENV, key: value}).validate()
+                self.assertIn(key, str(ctx.exception))
+class PlatformDefaultsRegressionTest(unittest.TestCase):
+    def test_cancel_predicate_is_shared(self):
+        """fetch / upload 统一用 atomic_io.is_cancelled。"""
+        self.assertIs(fetch.is_cancelled, atomic_io.is_cancelled)
+        self.assertIs(upload.is_cancelled, atomic_io.is_cancelled)
+        self.assertFalse(hasattr(fetch, "_cancelled"))
+        self.assertFalse(hasattr(upload, "_cancelled"))
+
+        class Event:
+            def __init__(self, value): self.value = value
+            def is_set(self): return self.value
+
+        self.assertFalse(atomic_io.is_cancelled({}))
+        self.assertFalse(atomic_io.is_cancelled({"CANCEL_EVENT": Event(False)}))
+        self.assertTrue(atomic_io.is_cancelled({"CANCEL_EVENT": Event(True)}))
+
+    def test_generate_has_no_duplicate_default(self):
+        import ai_comment.pipeline.generate as analyzer
+        self.assertFalse(hasattr(analyzer, "DEFAULT_MAX_EMPTY_COMMENT_RATIO"))
+        cfg = Settings.default().transport_config(TRIGGER)
+        self.assertIn("MAX_EMPTY_COMMENT_RATIO", cfg)
+        self.assertEqual(cfg["MAX_EMPTY_COMMENT_RATIO"],
+                         Settings.default().max_empty_comment_ratio)
+
+    def test_profile_presets_only_hold_differences(self):
+        """平台公共默认单源；业务线差异补丁不得重复声明同值项。"""
+        self.assertGreater(len(PLATFORM_SETTING_DEFAULTS), 5)
+        for name in PROFILE_NAMES:
+            with self.subTest(profile=name):
+                patch_keys = get_profile(name).setting_defaults
+                for key, value in patch_keys.items():
+                    if key in PLATFORM_SETTING_DEFAULTS:
+                        self.assertNotEqual(
+                            value, PLATFORM_SETTING_DEFAULTS[key],
+                            f"{name} 重复声明了平台公共默认 {key}")
+        m = {n: Settings.from_env({}, profile=n) for n in PROFILE_NAMES}
+        self.assertEqual([m[n].batch_size for n in PROFILE_NAMES], [12, 12, 12])
+        self.assertEqual([m[n].interval_seconds for n in PROFILE_NAMES], [600, 3600, 600])
+        self.assertEqual([m[n].input_suffix for n in PROFILE_NAMES], ["", "AVL", "AVL"])
+
+    def test_text_comment_outputs_share_base(self):
+        self.assertTrue(issubclass(SxQaOutput, TextCommentOutput))
+        self.assertTrue(issubclass(ZxQaOutput, TextCommentOutput))
+        self.assertIs(SxQaOutput.parse, TextCommentOutput.parse)
+        self.assertIs(ZxQaOutput.parse, TextCommentOutput.parse)
+        self.assertIs(SxQaOutput.is_empty, TextCommentOutput.is_empty)
+        self.assertIs(ZxQaOutput.is_empty, TextCommentOutput.is_empty)
+        self.assertEqual(SxQaOutput.output_fields,
+                         ("employee_id", "star", "prod_capacity", "comment"))
+        self.assertEqual(ZxQaOutput.output_fields,
+                         ("employee_id", "cn_type", "wt_type", "comment"))
+
+    def test_version_has_one_source(self):
+        import ai_comment
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('dynamic = ["version", "dependencies"]', pyproject)
+        self.assertIn('version = {attr = "ai_comment.__version__"}', pyproject)
+        self.assertNotIn('version = "%s"' % ai_comment.__version__, pyproject)
 
 
 if __name__ == "__main__":

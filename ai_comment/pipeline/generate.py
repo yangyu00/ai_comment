@@ -1,7 +1,8 @@
 """阶段 1：逐条生成绩效评语并原子写出明细文件。
 
 - 路径与凭据统一来自 transport_config（含 MAX_EMPTY_COMMENT_RATIO，无第二处默认值）；
-- 读取层关闭 pandas 默认 NA 解析并按契约归一化空值，输出不再出现 'nan'；
+- 读取层用标准库 csv 按 Tab 解析无表头 TSV，不做 NA 推断，按契约归一化空值，
+  输出不再出现 'nan'；输入句柄用 with 管理，异常路径也关闭；
 - 读取层统一校验输入列数（由各业务线 Profile 声明），三条线口径一致，
   不再出现「frontline 用 zip 静默截断、另两条用位置参数抛 TypeError」的分裂；
 - 先写 .part 再原子 replace，异常时清理半成品；
@@ -13,10 +14,9 @@
 
 from __future__ import annotations
 
+import csv
 import logging
 import os
-
-import pandas as pd
 
 from ai_comment.clients.model_client import async_llm_batch_queries, make_model_api
 from ai_comment.contract.normalize import normalize_null
@@ -27,6 +27,21 @@ logger = logging.getLogger(__name__)
 
 class PipelineResultError(RuntimeError):
     """输入缺失、无可处理行、结果行数不符、空评语超标或写出失败。"""
+
+
+def _iter_chunks(input_path: str, batch_size: int):
+    """按 batch_size 分块读取无表头 TSV；跳过空行，字段一律保持字符串。"""
+    with open(input_path, "r", encoding="utf-8", newline="") as file:
+        chunk: list[list[str]] = []
+        for row in csv.reader(file, delimiter="\t"):
+            if not row:
+                continue
+            chunk.append(row)
+            if len(chunk) >= batch_size:
+                yield chunk
+                chunk = []
+        if chunk:
+            yield chunk
 
 
 async def ai_comment(config):
@@ -54,49 +69,43 @@ async def ai_comment(config):
     empty_rows = 0
 
     try:
-        # 无表头、Tab 分隔；空值口径由契约层决定，不依赖 pandas 版本
         with atomic_text_write(output_path) as csv_file:
-            # TextFileReader 用 with 管理：列数校验等异常路径也关闭输入句柄，
-            # 常驻进程不会逐批次泄漏文件描述符。
-            with pd.read_csv(input_path, chunksize=batch_size,
-                             header=None, sep="\t", dtype=str,
-                             keep_default_na=False, na_filter=False) as reader:
-                for df_input in reader:
-                    if expected_columns and len(df_input.columns) != expected_columns:
+            for chunk in _iter_chunks(input_path, batch_size):
+                sys_contents = []
+                user_contents = []
+                outputs = []
+
+                for row in chunk:
+                    if expected_columns and len(row) != expected_columns:
                         raise PipelineResultError(
                             f"输入列数不符: 契约要求 {expected_columns} 列，"
-                            f"实际 {len(df_input.columns)} 列（文件 {input_path}）")
-                    sys_contents = []
-                    user_contents = []
-                    outputs = []
-
-                    for row in df_input.itertuples():
-                        values = [normalize_null(value) for value in row[1:]]
-                        key = prompt_key(values)
-                        prompt_object = prompt_registry.get(key)
-                        if key not in type_ids or prompt_object is None:
-                            skipped_rows += 1
-                            logger.warning("提示词键 %s 未纳入处理，跳过该行", key)
-                            continue
-                        qa_input = prompt_object.QaInput(*values)
-                        sys_contents.append(prompt_object.sys_prompt)
-                        user_contents.append(prompt_object.get_user_prompt(qa_input))
-                        outputs.append(prompt_object.QaOutput(qa_input))
-                        expected_rows += 1
-
-                    if not sys_contents:
+                            f"实际 {len(row)} 列（文件 {input_path}）")
+                    values = [normalize_null(value) for value in row]
+                    key = prompt_key(values)
+                    prompt_object = prompt_registry.get(key)
+                    if key not in type_ids or prompt_object is None:
+                        skipped_rows += 1
+                        logger.warning("提示词键 %s 未纳入处理，跳过该行", key)
                         continue
-                    llm_results = await async_llm_batch_queries(
-                        client, sys_contents, user_contents)
-                    if len(llm_results) != len(outputs):
-                        raise PipelineResultError(
-                            f"模型返回条数不符: 期望 {len(outputs)}，实际 {len(llm_results)}")
-                    for one_output, one_llm_result in zip(outputs, llm_results):
-                        one_output.parse(one_llm_result)
-                        if one_output.is_empty():
-                            empty_rows += 1
-                        csv_file.write(f"{one_output}\n")
-                        output_rows += 1
+                    qa_input = prompt_object.QaInput(*values)
+                    sys_contents.append(prompt_object.sys_prompt)
+                    user_contents.append(prompt_object.get_user_prompt(qa_input))
+                    outputs.append(prompt_object.QaOutput(qa_input))
+                    expected_rows += 1
+
+                if not sys_contents:
+                    continue
+                llm_results = await async_llm_batch_queries(
+                    client, sys_contents, user_contents)
+                if len(llm_results) != len(outputs):
+                    raise PipelineResultError(
+                        f"模型返回条数不符: 期望 {len(outputs)}，实际 {len(llm_results)}")
+                for one_output, one_llm_result in zip(outputs, llm_results):
+                    one_output.parse(one_llm_result)
+                    if one_output.is_empty():
+                        empty_rows += 1
+                    csv_file.write(f"{one_output}\n")
+                    output_rows += 1
 
             # 必须在 os.replace 之前拦截：否则 0 字节文件会成为正式产物并进入保留期
             if expected_rows == 0:

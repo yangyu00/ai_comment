@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from string import Template
 
 
@@ -20,11 +20,17 @@ class PromptPackage:
     QaInput: type
     QaOutput: type
     user_prompt_template: Template
+    # 模板占位符在构造时解析一次；逐行渲染不再重复调用 get_identifiers()
+    _prompt_args: tuple = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "_prompt_args",
+                           tuple(self.user_prompt_template.get_identifiers()))
 
     @property
     def prompt_args(self):
-        return self.user_prompt_template.get_identifiers()
+        return self._prompt_args
 
     def get_user_prompt(self, qa_input) -> str:
-        extracted = {name: getattr(qa_input, name, "") for name in self.prompt_args}
+        extracted = {name: getattr(qa_input, name, "") for name in self._prompt_args}
         return self.user_prompt_template.substitute(**extracted)

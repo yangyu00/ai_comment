@@ -63,6 +63,26 @@ class RetentionTest(unittest.TestCase):
         self.assertTrue((self.output / "result.csv.tmp").exists())
         self.assertEqual(TMP_MAX_AGE_SECONDS, 3600)
 
+    def test_profile_scope_only_removes_own_residual(self):
+        """并行常驻时 A 线收尾不得删掉 B 线正在写的半成品。"""
+        own = self.output / "WA028520251221000000.csv.999.part"
+        other = self.output / "WA031420251225000000.csv.888.part"
+        orphan = self.output / "result.csv.tmp"
+        for path in (own, other, orphan):
+            path.write_text("residual", encoding="utf-8")
+        result = cleanup(replace(self.settings, retention_dry_run=False),
+                         now=self.now, tmp_max_age_seconds=0, tmp_scope="profile")
+        self.assertEqual(result["removed"], [str(own)])
+        self.assertFalse(own.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(orphan.exists())
+        # 启动前 / --cleanup-only 的全量作用域仍可回收无主与其它线残留
+        result = cleanup(replace(self.settings, retention_dry_run=False),
+                         now=self.now, tmp_max_age_seconds=0)
+        self.assertEqual(len(result["removed"]), 2)
+        self.assertFalse(other.exists())
+        self.assertFalse(orphan.exists())
+
     def test_missing_directories_are_safe(self):
         result = cleanup(replace(self.settings, local_input_dir=self.root / "missing"),
                          now=self.now, tmp_max_age_seconds=0)

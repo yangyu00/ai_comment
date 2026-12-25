@@ -4,8 +4,9 @@
 .env.*
 !.env.example
 
-# VCS / IDE
+# VCS / IDE / CI
 .git
+.github/
 .gitignore
 .idea
 .idea/

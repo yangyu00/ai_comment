@@ -48,7 +48,7 @@ class SettingsMapTest(unittest.TestCase):
         self.assertEqual([m[n].input_prefix for n in ("frontline", "suixiao", "zhixiao")],
                          ["F09219", "F09277", "F09276"])
         self.assertEqual([m[n].update_hour for n in ("frontline", "suixiao", "zhixiao")],
-                         [17, 0, 17])
+                         [19, 0, 19])
         self.assertEqual(m["suixiao"].update_day_of_month, 2)
         self.assertIsNone(m["frontline"].update_day_of_month)
         self.assertEqual(m["suixiao"].schedule_cycle_seconds(), 86400 * 28)
@@ -104,7 +104,7 @@ class AllScheduledTest(unittest.TestCase):
             asyncio.run(cli.run_all_scheduled(m))
         self.assertEqual(len(captured), 3)
         by_hour = {(c["hour"], c["minute"], c["day_of_month"]) for c in captured}
-        self.assertEqual(by_hour, {(17, 55, None), (0, 0, 2), (17, 0, None)})
+        self.assertEqual(by_hour, {(19, 55, None), (0, 0, 2), (19, 0, None)})
 
     def test_run_cleanup_only_covers_every_profile(self):
         """三条命名契约不同，启动前清理必须逐条执行，单跑一次会漏清。"""
@@ -146,6 +146,32 @@ class AllScheduledTest(unittest.TestCase):
         args = cli.parse_args(["--once", "2025-12-21", "--profile", "suixiao"])
         with self.assertRaises(ConfigurationError):
             asyncio.run(cli.run(m, args))
+
+
+class GlobalConcurrencyTest(unittest.TestCase):
+    """三条线并行时模型并发峰值由进程级总闸控制，不是各线配额之和。"""
+
+    def test_limit_is_max_not_sum(self):
+        from dataclasses import replace
+        m = _settings_map()
+        self.assertEqual(cli.global_model_concurrency(m), 12)
+        self.assertLess(cli.global_model_concurrency(m),
+                        sum(s.model_concurrency for s in m.values()))
+        m["frontline"] = replace(m["frontline"], model_concurrency=24)
+        self.assertEqual(cli.global_model_concurrency(m), 24)
+
+    def test_pipeline_receives_shared_semaphore(self):
+        from datetime import datetime
+        from ai_comment.clients.model_client import ModelClient
+        m = _settings_map()
+
+        async def scenario():
+            semaphore = asyncio.Semaphore(cli.global_model_concurrency(m))
+            cli._MODEL_SEMAPHORE.set(semaphore)
+            cfg = cli._task_pipeline(m["frontline"], datetime(2025, 12, 21))[0][1][0]
+            return ModelClient(cfg)._semaphore is semaphore
+
+        self.assertTrue(asyncio.run(scenario()))
 
 
 async def _noop(*args, **kwargs):

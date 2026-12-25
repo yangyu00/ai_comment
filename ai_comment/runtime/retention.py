@@ -4,6 +4,9 @@
 - 匹配正则由 Settings 的命名契约动态生成；
 - .part / .tmp 中断残留一并清理，但默认只清理超过 1 小时的（避免误删另一实例
   正在写的半成品）；tmp_max_age_seconds=0 表示不做年龄保护；
+- 残留作用域 tmp_scope：``all``（默认，启动前 / --cleanup-only）清理全部残留；
+  ``profile``（常驻每批次收尾）只清理本业务线命名契约前缀的残留。三条线共用
+  inbox/ 与 output/，不加归属过滤会让 A 线收尾时删掉 B 线正在写的半成品。
 - 常驻模式由 cli._run_batch_cycle 在每次批次结束后执行一次，启动前与 --cleanup-only 也各执行一次。
 """
 
@@ -38,9 +41,22 @@ def _is_expired(name: str, patterns, cutoff: str) -> bool:
     return False
 
 
+def _belongs_to_profile(name: str, settings) -> bool:
+    """临时残留是否由本业务线的命名契约产生（正式产物名 + PID + .part/.tmp）。"""
+    return any(name.startswith(prefix) for prefix in
+               (settings.input_prefix, settings.output_prefix_csv) if prefix)
+
+
 def cleanup(settings, now: datetime | None = None,
-            tmp_max_age_seconds: float = TMP_MAX_AGE_SECONDS) -> dict:
-    """执行一次本地清理，返回 removed / candidates / dry_run。"""
+            tmp_max_age_seconds: float = TMP_MAX_AGE_SECONDS,
+            tmp_scope: str = "all") -> dict:
+    """执行一次本地清理，返回 removed / candidates / dry_run。
+
+    ``tmp_scope="profile"`` 用于并行常驻时单线批次收尾：只回收本线残留，
+    其它业务线的活跃半成品交给它们自己的批次收尾 / 启动前清理处理。
+    """
+    if tmp_scope not in ("all", "profile"):
+        raise ValueError(f"未知残留作用域: {tmp_scope!r}")
     now = now or datetime.now()
     cutoff = (now - timedelta(days=settings.retention_days)).strftime("%Y%m%d")
     directories = [settings.local_input_dir, settings.local_output_dir]
@@ -54,6 +70,8 @@ def cleanup(settings, now: datetime | None = None,
             if not path.is_file():
                 continue
             if path.name.endswith(TMP_SUFFIXES):
+                if tmp_scope == "profile" and not _belongs_to_profile(path.name, settings):
+                    continue
                 age = now.timestamp() - path.stat().st_mtime
                 if tmp_max_age_seconds > 0 and age < tmp_max_age_seconds:
                     continue

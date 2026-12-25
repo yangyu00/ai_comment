@@ -10,7 +10,7 @@ RUN apt-get update \
 WORKDIR /app
 
 # ---- 依赖层（单独成层）----
-# requirements.txt: pandas>=1.5,<3 / aiohttp>=3.8,<4 / paramiko>=2.12,<4
+# requirements.txt: aiohttp>=3.8,<4 / paramiko>=2.12,<4（TSV 读取改用标准库 csv）
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
@@ -28,11 +28,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 # 仓库内无 HTTP server / 无监听端口 / 无路由：AC_SFTP_PORT 与
 # AC_MODEL_BASE_URL 中的端口都是出站对端端口，故不写 EXPOSE，也不做 -p 映射。
-# 健康检查选 --check：只校验配置与路径，不连任何外部服务、不做清理、不创建目录，
-# 不会因 SFTP / 模型服务不可达而误判存活；也不存在「聚合型健康端点」。
-# exec 形式，不依赖镜像内 shell。
+# 健康检查只探 PID 1 是否仍为 ai_comment 常驻进程：另起 --check 进程只能证明
+# 「能导入包」，探不到调度循环卡死。外部 SFTP / 模型可达性与批次进度不由这里判定，
+# 批次失败按退出码、日志与编排层告警暴露。exec 形式，不依赖镜像内 shell。
 HEALTHCHECK --interval=60s --timeout=20s --start-period=10s --retries=3 \
-    CMD ["python3", "-m", "ai_comment", "--check"]
+    CMD ["python3", "-c", "import sys; from pathlib import Path; sys.exit(0 if b'ai_comment' in Path('/proc/1/cmdline').read_bytes() else 1)"]
 
 # 镜像 USER 0:0；运行时由 run.sh 的 --user "${HOST_UID}:${HOST_GID}" 覆盖，
 # 非 root 属运行时参数，不写进镜像 config。

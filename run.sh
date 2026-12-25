@@ -14,28 +14,6 @@ HOST_GID="$(id -g)"
 SECCOMP_OPT="${SECCOMP_OPT:-unconfined}"     # 0=不传 --security-opt；其它值=自定义 profile
 TZ_VALUE="${TZ:-Asia/Shanghai}"
 
-# 端口口径：命令行 --port > 命令行环境变量 PORT > .env 的 AC_EXPOSE_PORT > 默认空。
-# 本项目无 HTTP server / 无监听端口，默认空 => 不产生 -p；强制给值时 -p 与
-# -e AC_EXPOSE_PORT 用同一个解析值（AC_EXPOSE_PORT 为部署侧口径，应用不读取）。
-DEFAULT_PORT=""
-PORT_CLI=""
-PORT_ENV="${PORT:-}"
-PORT_FILE_VALUE=""
-if [[ -f "${PROJECT_ROOT}/.env" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%%#*}"
-        [[ "$line" == *"="* ]] || continue
-        key="${line%%=*}"; val="${line#*=}"
-        key="${key//[[:space:]]/}"; key="${key#export}"
-        key="${key//[[:space:]]/}"
-        val="${val#"${val%%[![:space:]]*}"}"
-        val="${val%"${val##*[![:space:]]}"}"
-        val="${val#\"}"; val="${val%\"}"
-        val="${val#\'}"; val="${val%\'}"
-        if [[ "$key" == "AC_EXPOSE_PORT" ]]; then PORT_FILE_VALUE="$val"; fi
-    done < "${PROJECT_ROOT}/.env"
-fi
-
 LOG_FILE="${AC_RUN_LOG:-${PROJECT_ROOT}/output/run.log}"
 RUN_LOG_MAX_BYTES="${RUN_LOG_MAX_BYTES:-20971520}"   # 20 MiB
 DOCKER_LOG_LIMIT="${DOCKER_LOG_LIMIT:-1}"
@@ -61,20 +39,9 @@ while [[ $# -gt 0 ]]; do
         --seccomp)
             [[ $# -ge 2 ]] || { echo "错误: --seccomp 需要 unconfined / 0 / profile 路径" >&2; exit 2; }
             SECCOMP_OPT="$2"; shift 2 ;;
-        --port)
-            [[ $# -ge 2 ]] || { echo "错误: --port 需要 1~65535 的端口号" >&2; exit 2; }
-            PORT_CLI="$2"; shift 2 ;;
         *) break ;;
     esac
 done
-
-PORT_VALUE="${PORT_CLI:-${PORT_ENV:-${PORT_FILE_VALUE:-$DEFAULT_PORT}}}"
-if [[ -n "$PORT_VALUE" ]]; then
-    if ! [[ "$PORT_VALUE" =~ ^[0-9]+$ ]] || (( PORT_VALUE < 1 || PORT_VALUE > 65535 )); then
-        echo "错误: 端口解析值非法 '$PORT_VALUE'（应为 1~65535 或留空）" >&2
-        exit 2
-    fi
-fi
 
 archive_logs() {
     mkdir -p "$(dirname -- "$LOG_FILE")" 2>/dev/null || {
@@ -120,7 +87,7 @@ prepare_name() {
 
 usage() {
     cat <<'EOF'
-用法: ./run.sh [--seccomp unconfined|0|<profile.json>] [--port <1~65535>] [模式] [参数...]
+用法: ./run.sh [--seccomp unconfined|0|<profile.json>] [模式] [参数...]
 
 模式（详见 how_to_run.txt 第 3/4/7 节；增删模式须同步改本 usage()）:
   schedule/all        默认：后台启动常驻调度，同时运行全部启用业务线（AC_PROFILES）
@@ -137,7 +104,6 @@ usage() {
 
 全局选项:
   --seccomp <值>      unconfined（默认）/ 0（不传 --security-opt）/ 自定义 profile 路径
-  --port <值>         部署侧端口映射；默认空（本项目无监听端口），命令行 > .env > 默认
 
 环境变量:
   IMAGE=...                     镜像名，默认 ai_comment:runtime-selfcontained
@@ -147,7 +113,6 @@ usage() {
   DETACH=1                      后台运行（默认，docker run -d，不加 --rm）
   DETACH=0                      前台运行（--rm -i [-t]，退出即清理）
   SECCOMP_OPT=unconfined        seccomp 设置，0 关闭 / 其它值换自定义 profile
-  PORT=...                      端口命令行口径（同 --port，优先级低于 --port、高于 .env）
   TZ=Asia/Shanghai              注入 -e TZ（调度与文件名日期按本地时间）
   STARTUP_CHECK_SECONDS=3       后台启动后的秒退检测等待秒数，0 = 关闭
   AC_RUN_LOG=...                日志归档路径，默认 <项目根>/output/run.log（挂载卷内）
@@ -157,9 +122,7 @@ usage() {
   DOCKER_LOG_MAX_SIZE=10m       容器单份日志上限
   DOCKER_LOG_MAX_FILE=3         容器日志保留份数
 
-.env 部署侧键（仅 run.sh 读取，不进镜像 config）:
-  AC_EXPOSE_PORT=...            端口口径 .env 层；默认空 => 不产生 -p
-  AC_* 凭据                     由应用 config/env.py 读取；镜像内不含任何凭据值
+.env 凭据: AC_* 由应用 config/env.py 读取；镜像内不含任何凭据值。
 
 一次性/交互模式（once/check/cli/exec/cleanup/test/shell）未显式设 DETACH 时自动保持前台。
 后台模式不使用 --rm：启动失败时容器与日志都保留，排查用 ./run.sh logs 或
@@ -168,7 +131,6 @@ less output/run.log；排查完 ./run.sh stop，下次 ./run.sh 会归档旧日�
 示例:
   ./run.sh                                  # 默认 schedule，后台常驻
   DETACH=0 ./run.sh schedule                # 前台复现启动错误
-  ./run.sh --port 18080 schedule            # 强制端口口径（会回显 -p；应用本身无监听）
   ./run.sh once 2025-12-21 --profile frontline --spec 2
   ./run.sh check --profile suixiao
   ./run.sh exec python3 -c 'import os;print(os.getuid(),os.getgid())'
@@ -257,10 +219,6 @@ DOCKER_ARGS=(
 if [[ "$SECCOMP_OPT" != "0" ]]; then
     DOCKER_ARGS+=(--security-opt "seccomp=${SECCOMP_OPT}")
 fi
-if [[ -n "$PORT_VALUE" ]]; then
-    # -p 与 -e AC_EXPOSE_PORT 使用同一个解析值；默认空时两者都不落位
-    DOCKER_ARGS+=(-p "${PORT_VALUE}:${PORT_VALUE}" -e "AC_EXPOSE_PORT=${PORT_VALUE}")
-fi
 
 if [[ "$DETACH" == "1" ]]; then
     DOCKER_ARGS+=(-d)
@@ -292,11 +250,6 @@ else
     echo "seccomp : ${SECCOMP_OPT} （运行时参数，不进镜像 config）"
 fi
 echo "时区 : -e TZ=${TZ_VALUE}"
-if [[ -n "$PORT_VALUE" ]]; then
-    echo "端口 : -p ${PORT_VALUE}:${PORT_VALUE} + -e AC_EXPOSE_PORT=${PORT_VALUE} （命令行 > .env > 默认；部署侧口径，应用无监听）"
-else
-    echo "端口 : 无（本项目无监听端口，默认空 => 不产生 -p；EXPOSE/ExposedPorts 为空）"
-fi
 echo "命令 : ${CMD[*]}"
 if [[ "$DETACH" == "1" ]]; then
     echo "运行 : 后台（失败时保留容器与日志，不自动删除）"

@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
 import asyncio
 import csv
 import json
 import tempfile
 import unittest
-from datetime import datetime
-from pathlib import Path
-from unittest.mock import patch
 
 from ai_comment.cli import run_pipeline
+from ai_comment.clients import sftp_client
 from ai_comment.config.settings import Settings
+from ai_comment.pipeline import atomic_io, fetch, upload, upload as upload_mod
+from ai_comment.pipeline.generate import PipelineResultError, ai_comment
+from ai_comment.profiles import PROFILE_NAMES, get_profile
 from ai_comment.runtime.scheduler import BatchFailedError
+
+
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_SAMPLE = ROOT / "io_samples" / "frontline" / "F0921920251221000000.csv"
@@ -73,7 +79,7 @@ class PipelineOfflineTest(unittest.TestCase):
             self.assertFalse(list(settings.local_output_dir.glob("*.part")))
 
     def test_null_markers_never_become_nan(self):
-        """读取层按契约归一化空值，透传字段不再出现 pandas 的 'nan'。"""
+        """读取层按契约归一化空值，透传字段不出现 'nan'。"""
         base = [
             "2025-12-21", "17", "聊城", "9", "东阿", "S", "厅", "q1",
             "0", "230/2531", "0", "121/2531", "0", "267/2531",
@@ -93,6 +99,125 @@ class PipelineOfflineTest(unittest.TestCase):
                 self.assertEqual(out[2], "")
                 self.assertNotIn("nan", out)
                 self.assertEqual(json.loads(out[18])["title1"], "能力定位")
+
+
+# ---- 由按轮次归档的测试文件归并而来（按模块归属）----
+TRIGGER = datetime(2025, 12, 21)
+
+class UploadRetryTest(unittest.TestCase):
+    def _cfg(self, **extra):
+        return {
+            "OUTPUT_PATH": __file__,
+            "REMOTE_OUTPUT_PATH": "/remote/x",
+            "UPLOAD_RETRY_TIMES": 3,
+            "UPLOAD_INTERVAL_SECONDS": 0.001,
+            **extra,
+        }
+
+    def test_transient_failure_is_retried(self):
+        calls = []
+
+        def flaky(config, local, remote):
+            calls.append(1)
+            if len(calls) < 3:
+                raise IOError("临时中断")
+            return True
+
+        with patch.object(upload_mod, "_upload_once", flaky):
+            asyncio.run(upload_mod.sftp_put(self._cfg()))
+        self.assertEqual(len(calls), 3)
+
+    def test_retry_budget_exhausted_raises(self):
+        def always_fail(config, local, remote):
+            raise IOError("持续不可用")
+
+        with patch.object(upload_mod, "_upload_once", always_fail):
+            with self.assertRaises(upload_mod.SftpUploadError) as ctx:
+                asyncio.run(upload_mod.sftp_put(self._cfg()))
+        self.assertIn("3 次重试后仍失败", str(ctx.exception))
+
+    def test_auth_error_is_not_retried(self):
+        calls = []
+
+        def boom(config, local, remote):
+            calls.append(1)
+            raise sftp_client.SftpConnectionError("认证失败")
+
+        with patch.object(upload_mod, "_upload_once", boom):
+            with self.assertRaises(upload_mod.SftpUploadError):
+                asyncio.run(upload_mod.sftp_put(self._cfg()))
+        self.assertEqual(len(calls), 1)
+
+    def test_cancelled_batch_is_not_retried(self):
+        class Event:
+            def is_set(self):
+                return True
+
+        with patch.object(upload_mod, "_upload_once", lambda *a: self.fail("不应调用")):
+            with self.assertRaises(upload_mod.SftpUploadError) as ctx:
+                asyncio.run(upload_mod.sftp_put(self._cfg(CANCEL_EVENT=Event())))
+        self.assertIn("批次已取消", str(ctx.exception))
+
+    def test_put_failure_removes_part(self):
+        class FakeSftp:
+            def __init__(self):
+                self.calls = []
+
+            def put(self, local, remote):
+                self.calls.append(("put", remote))
+                raise IOError("传输中断")
+
+            def remove(self, path):
+                self.calls.append(("remove", path))
+
+            def close(self):
+                pass
+
+        fake = FakeSftp()
+        with patch.object(sftp_client, "_open_sftp", lambda ssh: fake):
+            with self.assertRaises(IOError):
+                sftp_client.upload(None, "/local/x", "/remote/x")
+        self.assertIn(("remove", fake.calls[0][1]), fake.calls)
+class ColumnContractTest(unittest.TestCase):
+    def test_extra_column_fails_for_frontline(self):
+        """三条线口径统一：frontline 不再静默 zip 截断多出的列。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp = root / "in.csv"
+            inp.write_text("\t".join(["x"] * 20 + ["extra"]) + "\n", encoding="utf-8")
+            cfg = Settings.from_env({"AC_LOCAL_INPUT_DIR": str(root),
+                                     "AC_LOCAL_OUTPUT_DIR": str(root)}).transport_config(TRIGGER)
+            cfg["INPUT_PATH"] = str(inp)
+            cfg["OUTPUT_PATH"] = str(root / "out.csv")
+            with self.assertRaises(PipelineResultError) as ctx:
+                asyncio.run(ai_comment(cfg))
+            self.assertIn("输入列数不符", str(ctx.exception))
+            self.assertEqual(cfg["EXPECTED_INPUT_COLUMNS"], 20)
+
+    def test_column_counts_come_from_profiles(self):
+        from ai_comment.profiles import get_profile
+        for name, expected in (("frontline", 20), ("suixiao", 4), ("zhixiao", 3)):
+            with self.subTest(name=name):
+                self.assertEqual(get_profile(name).input_column_count, expected)
+class EmptyOutputTest(unittest.TestCase):
+    def test_all_skipped_rows_leave_no_formal_output(self):
+        """全跳过不得 replace 出 0 字节正式产物。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inp, out = root / "in.csv", root / "out.csv"
+            inp.write_text("\t".join(["x"] * 19 + ["9"]) + "\n", encoding="utf-8")
+            cfg = Settings.from_env({
+                "AC_LOCAL_INPUT_DIR": str(root),
+                "AC_LOCAL_OUTPUT_DIR": str(root),
+            }).transport_config(TRIGGER)
+            # 让输入/输出路径指向本次临时文件
+            cfg["INPUT_PATH"] = str(inp)
+            cfg["OUTPUT_PATH"] = str(out)
+            with self.assertRaises(PipelineResultError) as ctx:
+                asyncio.run(ai_comment(cfg))
+            self.assertIn("无符合契约的可处理行", str(ctx.exception))
+            self.assertFalse(out.exists())
+            self.assertFalse(list(root.glob("*.part")))
 
 
 if __name__ == "__main__":

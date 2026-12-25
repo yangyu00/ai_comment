@@ -23,9 +23,11 @@ class ModelClient:
     def __init__(self, config: dict):
         self._config = config
         self._session = None
-        # 限流放在客户端内部，async_llm_batch_queries 的签名保持不变，
-        # 离线测试注入的假模型客户端不受影响。
-        self._semaphore = asyncio.Semaphore(max(1, int(config["MODEL_CONCURRENCY"])))
+        # 优先复用 cli 下发的进程级总闸（多业务线并行时的峰值上限）；
+        # 直接构造 / 离线测试注入的场景回落到本批次自己的信号量。
+        # async_llm_batch_queries 的签名保持不变，假模型客户端不受影响。
+        self._semaphore = config.get("GLOBAL_SEMAPHORE") or asyncio.Semaphore(
+            max(1, int(config["MODEL_CONCURRENCY"])))
 
     async def _ensure_session(self):
         if self._session is None:
