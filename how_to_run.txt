@@ -56,18 +56,21 @@ ai_comment 容器运行说明（本次部署交付）
       逐字节一致（第 6 节(5) 校验的是 L3 与包体，不是交付目录文件）。
 
   本次归档重算后的哈希（重建归档时全部重算，how_to_run.txt 同步更新）：
-    config 文件名 = 08389b873f1696df33b0462521a1dd2eaac921342a29b5122cbcfee51f5f8455.json
+    config 文件名 = e561324cb8747defb16304a33e8a7e7363bdd1f16f8406b4163595b4319703d4.json
     diff_ids:
-      L1 84254e95d96c8d03435648950eed12270909e04e5ade356daeed40d42cef5215
-      L2 3a5db51e13edccdfde2dbdf67bdbedd59ad37d9a1dacbc7febf2572c9ec53a2e
-      L3 ac2de9f95691a817226bcd6808e5887cf1a8d40858a0d0e739eda3ea0122475c
+      L1 e3f393c63266d944eb466467d047c7920f8fcdb25a22ddb6ce3c4e9b2adb26fe
+      L2 c195f865464e767bb1e1d6e96df4b0b24189480f1332e8e79fe2d366263e2a89
+      L3 0c86c337b3330b6e0a669770279611bb3ddce4eabc0840ba7c8a4c9de895c654
     chain_ids（= 层目录名）:
-      L1 3993499ec82698be7b6d85c215fa2954b6b7814bfa05c4bf7e891af2a4c90851
-      L2 6b6a2977da9a6d5a1194172e6f1ea9ea13d33b4cde428c19efd9a673cfb70008
-      L3 27b9d7f345bae176e33d8c018d58df6888b4e8c4a5c3bb9e7834337e61f4f39a
-    repositories = {"ai_comment":{"selfcontained":"27b9d7f345bae176e33d8c018d58df6888b4e8c4a5c3bb9e7834337e61f4f39a"}}
+      L1 a981811af161551f15473c2f4cb3697c36dc3dccb1cc1c0f395414a924f3e494
+      L2 8528128dae191bda098f25a5d56e5da90fc3649b99707d70892cca9d1da6ffc2
+      L3 9520ebef0e12e6da3538107f200ad3c4c1e8a93db0259b80d42e3c5bedf7fc8f
+    repositories = {"ai_comment":{"selfcontained":"9520ebef0e12e6da3538107f200ad3c4c1e8a93db0259b80d42e3c5bedf7fc8f"}}
     manifest.json Layers 顺序 = L1/layer.tar, L2/layer.tar, L3/layer.tar
-    ai_comment-selfcontained.tar sha256 = 5ed86fbda7e9be92dcc259e2e1bbe56b679160636d49f60f03e8518d37f9a6f9
+    ai_comment-selfcontained.tar sha256 = 792d8a631d127507d71e03347f6448558e621ca82642279569a631677427bbf8
+    注：以上为「部署机反馈 docker load 报 wrong diff id」后的第二次重算值，
+    旧值 08389b87… / 3993499e… / 5ed86fbd… 与首次值 4ef498db… / 90799b56…
+    全部作废。层 tar 已改为 USTAR 且裁掉结束标记之后的填充（见第 8 节故障复盘）。
 
 1. 前置条件
 ------------
@@ -328,17 +331,49 @@ ai_comment 容器运行说明（本次部署交付）
      A: 确认宿主机项目目录属主是 $(id -u):$(id -g)；--user 与之一致即可，
         不要把日志归档路径指到挂载卷外。
 
+  Q: docker load 报 "wrong diff id calculated on extraction" 怎么定位和修？
+     A: 该错误发生在 daemon apply 层阶段（截图已先打印 Loaded image:
+        ai_comment:selfcontained，说明 manifest/config 解析成功），报错里的
+        sha256:84254e95… 正是首次交付的 L1 diff_id，故定位到
+        <L1 chain id>/layer.tar 这一层文件，不是 run.sh、不是凭据、不是端口。
+        根因：Python tarfile 以 GNU_FORMAT 写 tar 时会在两个结束零块之后补零到
+        10240 记录边界（旧 L1 layer.tar 78970880 字节、恰为 10240 倍数，尾部多
+        5632 字节填充）；而我们把「含填充的完整文件」sha256 写进 config.diff_ids。
+        Docker daemon 用 Go archive/tar 语义消费该流、读到结束标记即停，其 digester
+        算出的 diffID 只覆盖到结束标记（旧 L1 为 f78a9f8f…），与声明值不符即报错。
+        修复：层 tar 改 USTAR_FORMAT，并裁剪到「最后一个非全零块 + 1024 字节结束
+        标记」，使 sha256(完整文件) == daemon 计算值；三层全部重建，重算 config
+        文件名 / diff_ids / chain id / 目录名 / repositories / 归档 sha256，
+        本文件第 0 节同步更新。未改 run.sh / Dockerfile / .dockerignore。
+        验证：新增「daemon 侧 diffID 等价校验」，按 Go tar 消费语义对每层计算
+        go_consumed 与 sha256(consumed)，三层均与 config.diff_ids 一致；并重跑
+        第 6 节 (1)~(7) 全部。部署机请重新 docker load 新的
+        ai_comment-selfcontained.tar（sha256 792d8a63…），旧包作废。
+        若仍报错：先执行
+        docker load -i ai_comment-selfcontained.tar 2>&1 | tee load.err，
+        把报错里的 sha256 与本文档第 0 节的 diff_ids 逐位对上，即可判定落在哪层；
+        再按「定位到具体层/文件 → 重建归档 → 重算第 5 节全部哈希 → 更新本文档」
+        处理，不得只改 run.sh 或文档后宣称修复。
+
   故障复盘位（启动失败 → 定位到具体层/文件 → 重建归档 → 同步更新文档）：
-    * 已发生并修复 1 次（构建期，非部署机反馈）：第 6 节(2) 初版判不通过，
-      根因定位到 L1 层文件 usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30 与
-      libcrypt.so.1.1.0 —— 系统库按宿主机 resolve() 后的实体名落位，而 ELF 的
-      DT_NEEDED 是 SONAME（libstdc++.so.6 / libcrypt.so.1），导致归档 loader
-      在 --library-path 下回落宿主机 /lib/x86_64-linux-gnu。修复：闭包改为一律按
-      SONAME 落位到 L1 库目录；重建 L1、重算 config 文件名 / diff_ids / chain id /
-      repositories（旧值 4ef498db… / 90799b56… / b622a202… 全部作废），
-      how_to_run.txt 第 0 节同步更新为本次值；重跑 (1)(2)(5)(6) 全通过。
-    * 部署机反馈启动失败时的处理要求：先据错误日志定位到具体层/文件，重建归档
-      并重算第 5 节全部哈希，更新本 Q&A 与故障复盘位；不得只改 run.sh 或文档后
-      宣称修复。本次交付未收到部署机反馈，除上述 1 次构建期修复外无其它故障。
+    * 第 1 次（构建期，非部署机反馈）：第 6 节(2) 初版判不通过，根因定位到 L1
+      文件 usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30 与 libcrypt.so.1.1.0
+      —— 系统库按宿主机 resolve() 后实体名落位，而 ELF 的 DT_NEEDED 是 SONAME，
+      导致归档 loader 回落宿主机 /lib/x86_64-linux-gnu。修复：闭包一律按 SONAME
+      落位；重建 L1、重算全部哈希（4ef498db… / 90799b56… / b622a202… 作废）。
+    * 第 2 次（部署机反馈，本次）：docker load 报
+      `Error unpacking image ai_comment:selfcontained: apply layer error ...
+       wrong diff id calculated on extraction "sha256:84254e95…"`。
+      定位：报错哈希 = 首次交付的 L1 diff_id 84254e95…，故落在 L1 的 layer.tar
+      字节流与 config.rootfs.diff_ids[0] 的对应关系上。实测旧三层 layer.tar
+      大小均为 10240 倍数、尾部含多余全零填充；按 Go tar 消费语义算出的
+      diffID 分别为 f78a9f8f… / eb16487e… / 0f2b2b6f…，与声明的
+      84254e95… / 3a5db51e… / ac2de9f9… 全部不符。修复：层 tar 改 USTAR +
+      裁剪填充；三层重建，重算第 5 节全部哈希（config 08389b87…、
+      chain 3993499e…/6b6a2977…/27b9d7f3…、归档 5ed86fbd… 作废，
+      改为 e561324c… / a981811a…/8528128d…/9520ebef… / 792d8a63…），
+      第 0 节与本 Q&A 同步更新；重跑 (1)~(7) 全通过，新增 diffID 等价校验通过。
+    * 后续若再次失败：仍按上述四步处理，不得只改 run.sh 或文档后宣称修复。
     * 边界声明：归档格式自洽、ldd 绿、离线导入成功、fake docker 参数核对各自
       只覆盖单一环节，不得互相替代、不得组合成「可运行 / 已上线可用」结论。
+      本机无 docker daemon，本次修复的「docker load 通过」仍须部署机复验确认。
