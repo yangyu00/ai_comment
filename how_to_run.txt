@@ -1,420 +1,189 @@
-ai_comment 容器运行说明（本次部署交付）
+ai_comment 容器运行说明（run.sh 使用手册）
 ======================================================
 
 0. 文档口径与唯一事实源
 ------------------------
-  唯一事实源：本次实际取到的 codeload 包体 + 本机实测。附带的 [user_doc]、
-  GitHub 仓库页面、codeload 首页、README 网页快照一律不是包体、不是事实源。
-  取数结论只由包体校验产生：
-    URL① https://codeload.github.com/yangyu00/ai_comment/tar.gz/refs/heads/master
-    HTTP 200 / application/x-gzip / 131647 字节；gzip -t 通过；tar -tzf 列出
-    ai_comment-master/ 下 86 个文件、20 个目录；包体 sha256
-    f8e23ea2bcfbcf24b9dd55d1e23e38117faaaa40cbfe2715f2c27f250367b6e9。
-    命中①即停，未取②。解压时出现 "Cannot utime: Operation not permitted" 为本机
-    非 root 沙箱限制，文件实体已全部落盘，不影响包体判定。
+  本文只讲 run.sh 怎么跑：运行方式、模式、环境变量、端口/挂载口径、
+  容器命名与日志、清理、启动后自检与运行参数验证。
+  部署镜像与配置参数的唯一事实源是本次实际取到的 codeload 包体与本机实测；
+  具体参数（Cmd、WorkingDir、挂载、环境变量、模式）均以包体内文件为准。
+  本文不涉及镜像构建、归档格式与校验结论。
 
-  网页快照与包体不一致（以包体为准并记录）：
-    * 附带的 GitHub 仓库页快照显示 "0 stars / 1 Commit / Folders and files:
-      .idea, ai_comment"，并称 "No description, website, or topics provided"；
-      包体实际含 86 个文件（Dockerfile、README.md、requirements.txt、
-      pyproject.toml、.env.example、.env.full.example、.env、.dockerignore、
-      .gitignore、run.sh、how_to_run.txt、io_samples/、scripts/、tests/、
-      ai_comment/ 全量源码等），远不止快照列出的 2 个目录。
-    * 附带的 codeload 首页快照是 GitHub 产品营销页与 trending 仓库列表，与
-      yangyu00/ai_comment 包体内容无任何对应关系。
-    以上不用于补全文件清单、目录结构、依赖、启动方式、路由或配置。
+  项目性质：Python >= 3.11 的批处理常驻服务，入口 python3 -m ai_comment，
+  常驻同时调度全部启用业务线（默认 frontline,suixiao,zhixiao）。
+  无 HTTP server、无监听端口、无 HTTP 路由、无聚合型健康端点；
+  容器健康检查由镜像 config 的 HEALTHCHECK 承担，探 PID 1 存活与各业务线状态心跳。
+  「主要路由」在本项目等价于 CLI 路径与文件流水线：
+    python3 -m ai_comment --check / --once DATE --profile ... [--spec 1|2|3]
+    python3 -m ai_comment --cleanup-only
+    python3 -m unittest discover -s tests -v
+    流水线 sftp_get → ai_comment → sftp_put（离线回归由假模型注入跑通）
 
-  包体判定：Python >= 3.11 的批处理常驻服务，入口 python3 -m ai_comment
-  （ai_comment/__main__.py、cli.py）；依赖唯一事实源 requirements.txt：
-  aiohttp==3.13.5 / paramiko==3.5.1（精确锁定）；pyproject.toml 用 dynamic
-  读取 ai_comment/__init__.py 的 __version__=0.8.0。
-  cli.py 提供 --once / --spec / --cleanup-only / --check / --profile /
-  --env-file / --no-env-file / --log-level；常驻用 asyncio.gather 同时调度
-  AC_PROFILES 的全部业务线（默认 frontline,suixiao,zhixiao），每条线由独立
-  监督循环做异常隔离。
-  仓库内没有 HTTP server、没有监听端口、没有路由、没有聚合型健康端点：aiohttp
-  只作出站模型请求，AC_SFTP_PORT 是出站 SFTP 对端端口。因此「主要路由」在本项目
-  等价于 --check / --once / --cleanup-only / unittest 等 CLI 路径与文件流水线
-  （sftp_get → ai_comment → sftp_put）。
-  工作目录 /app（与包体 Dockerfile 的 WORKDIR 一致）；
-  config/settings.py 的模块级 PROJECT_ROOT 由 AC_PROJECT_ROOT 显式指定，否则 =
-  Path.cwd()；.env、inbox/、output/ 都按它解析。该常量在模块导入时求值，早于
-  apply_env_file()，故 AC_PROJECT_ROOT 只能来自进程环境变量，写在 .env 里不生效。
-  HEALTHCHECK = PID 1 仍为 ai_comment + 每条业务线 .batch.<线>.status 心跳未陈旧
-  （python3 -m ai_comment.runtime.healthcheck）；状态目录与写入侧同源
-  （resolve_profiles + 各线 Settings.local_output_dir，只解析 .env 与进程环境里的
-  路径类键，不载入凭据），显式传 root 时按 <root>/output 判定。不探外部依赖可达性，
-  不存在聚合型健康端点，不做 -p 映射、不写 EXPOSE。
-
-  源码层与挂卷口径：
-    * 本次交付的自包含归档 L3 含源码层（85 个文件 = 包体 86 个减去含凭据的 .env），
-      与 codeload 包逐字节一致；运行期仍以 -v <项目根>:/app 挂卷覆盖镜像内 /app，
-      容器内以宿主机源码为准，改代码/脚本无需重建镜像。挂卷覆盖 /app 不改变
-      L1/L2 未被覆盖的结论。
-    * 交付目录里的 Dockerfile / .dockerignore / run.sh / how_to_run.txt 是部署侧
-      文件，放到项目根后经挂卷覆盖镜像内同名内容；归档 L3 保持与 codeload
-      逐字节一致（第 6 节(5) 校验的是 L3 与包体，不是交付目录文件）。
-
-  本次归档重算后的哈希（重建归档时全部重算，how_to_run.txt 同步更新）：
-    config 文件名 = e561324cb8747defb16304a33e8a7e7363bdd1f16f8406b4163595b4319703d4.json
-    diff_ids:
-      L1 e3f393c63266d944eb466467d047c7920f8fcdb25a22ddb6ce3c4e9b2adb26fe
-      L2 c195f865464e767bb1e1d6e96df4b0b24189480f1332e8e79fe2d366263e2a89
-      L3 0c86c337b3330b6e0a669770279611bb3ddce4eabc0840ba7c8a4c9de895c654
-    chain_ids（= 层目录名）:
-      L1 a981811af161551f15473c2f4cb3697c36dc3dccb1cc1c0f395414a924f3e494
-      L2 8528128dae191bda098f25a5d56e5da90fc3649b99707d70892cca9d1da6ffc2
-      L3 9520ebef0e12e6da3538107f200ad3c4c1e8a93db0259b80d42e3c5bedf7fc8f
-    repositories = {"ai_comment":{"selfcontained":"9520ebef0e12e6da3538107f200ad3c4c1e8a93db0259b80d42e3c5bedf7fc8f"}}
-    manifest.json Layers 顺序 = L1/layer.tar, L2/layer.tar, L3/layer.tar
-    ai_comment-selfcontained.tar sha256 = 792d8a631d127507d71e03347f6448558e621ca82642279569a631677427bbf8
-    注：以上为「部署机反馈 docker load 报 wrong diff id」后的第二次重算值，
-    旧值 08389b87… / 3993499e… / 5ed86fbd… 与首次值 4ef498db… / 90799b56…
-    全部作废。层 tar 已改为 USTAR 且裁掉结束标记之后的填充（见第 8 节故障复盘）。
-    书写口径：config.rootfs.diff_ids、config 文件名、chain id、层目录名、
-    json.id/parent、repositories 一律为裸 64 位 hex，不带 sha256: 前缀；
-    层目录名等于递推得到的 chain id（不是 diff_id）。
-    本次交付包内附 check_diffid.py：按 Docker daemon 的 Go archive/tar 消费语义
-    逐层复现 diffID 计算，交付前与部署机复验均可直接跑（第 7 节给出命令），
-    退出码 0 表示三层六值全部对齐、1 表示存在会导致 wrong diff id 的层。
+  运行模式与通用范本的差异（仅就运行模式而言）：
+    * 没有监听端口，故没有「端口映射模式」「HTTP 探活模式」，run.sh 不拼 -p；
+    * 按包体实际能力映射出 once / check / cli / exec / cleanup / test / shell
+      等一次性与交互模式，包体里没有的调度/清理目录不硬造模式；
+    * 包体自带的一次性脚本（scripts/alert_status.py 等）用 cli / exec 透传参数执行；
+    * 常驻模式 schedule/all 是默认模式，后台长驻并带重启策略与日志轮转；
+    * 一次性/交互模式使用独立容器名且自动前台，常驻调度无需停服即可补跑。
 
 1. 前置条件
-------------
-  - 部署机已安装 Docker 且当前终端用户能执行 docker（docker load / docker run /
-    docker logs / docker inspect）。本机无 docker daemon、无 docker 二进制、
-    无 /var/run/docker.sock，真实 docker load / docker run / HEALTHCHECK 列为
-    「本机不可验证」，见第 7/8 节边界。
-  - Linux / glibc x86_64。路径 A 基础镜像 python:3.12-slim 需镜像仓库可达；
-    路径 B 的归档自带运行时，load 后不再拉基础镜像、不联网装依赖。
-  - 时区 Asia/Shanghai：调度时刻与文件名内 14 位时间戳按进程本地时间计算。
-  - 本机实测环境：Ubuntu 22.04.5 / glibc 2.35 / x86_64 / uid=1000；
-    Python 3.12.12；docker CLI 缺失；registry-1.docker.io/v2/ 返回 403、
-    pypi.org/simple 返回 403、mirrors.tencent.com/pypi/simple 与
-    mirrors.cloud.tencent.com/pypi/simple 可达（后者用于离线下载 wheels）；
-    codeload.github.com/ 返回 301。基础镜像全部拉不到，故走自包含方案。
+-----------
+  * 镜像已 load 或已 build，docker CLI 与 daemon 可用；
+    自包含归档标签 ai_comment:selfcontained（可用 IMAGE 覆盖）。
+  * run.sh 放在项目根目录；项目根默认是 run.sh 所在目录（可用
+    PROJECT_ROOT_OVERRIDE 覆盖），容器内工作目录 WORKING_DIR 默认 /app。
+  * 整个项目目录以 -v <项目根>:/app 挂进容器，源码、.env、inbox/、output/
+    都在宿主机；挂卷覆盖镜像内 /app 同名内容，改代码/脚本无需重建镜像。
+  * 项目根由 AC_PROJECT_ROOT 显式指定时优先，否则等于启动工作目录；
+    容器挂卷运行不安装包，也不需要设置 AC_PROJECT_ROOT。
+  * 容器名固定为 ai_comment（CONTAINER_NAME 可覆盖）。
 
 2. 准备配置
-------------
-  cp .env.example .env && vi .env       # 唯一部署模板（三条业务线共用）
-  .env.example 与 .env.full.example 只含占位/参考值；包体内另有一份 .env（非占位值），
-  已被 .dockerignore 排除、不进镜像，改运行时注入。
-  .env 放在项目根，由 -v <项目根>:/app 提供，config/env.py 启动时读取一次；改完必须
-  重启容器，或者完全不建 .env，用 docker run -e 逐项注入同名键。
-
-  6 项必填凭据（缺失时 Settings.validate() 抛 ConfigurationError、退出码 2）：
-    AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD
-    AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
-  可选项：AC_SFTP_PORT（默认 22，出站）、AC_PROFILES（启用集合，默认三条全启）、
-    AC_MODEL_TEMPERATURE=0 / AC_MODEL_TIMEOUT_SECONDS=120 / AC_MODEL_MAX_RETRIES=3、
-    AC_UPLOAD_RETRY_TIMES=3 / AC_UPLOAD_INTERVAL_SECONDS=60、AC_MODEL_CONCURRENCY=12、
-    AC_CATCH_UP_ON_START=true、AC_RETENTION_DAYS=30、AC_MAX_EMPTY_COMMENT_RATIO=0.2、
-    AC_STATUS_HEARTBEAT_SECONDS=60 / AC_STATUS_STALE_SECONDS=300 /
-    AC_CANCEL_GRACE_SECONDS=5、AC_PROJECT_ROOT（仅进程环境变量生效；容器挂卷模式不用设）。
-  其余见包体 .env.full.example 与 README 第 4 节。命名/调度/身份标识/远端目录/轮询等
-  [契约] 键由 profiles/<业务线>/__init__.py 的 SETTING_DEFAULTS 定死，不允许同名覆盖。
-  运行时注入的非凭据键：TZ=Asia/Shanghai（run.sh -e 注入，可用 TZ 覆盖）、
-  AI_COMMENT_ENV_FILE（自定义 .env 路径，CLI 与 HEALTHCHECK 同源）、
-  AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD（默认 0 = 关闭整体 unhealthy）。
-  凭据只留占位说明：镜像 config.Env 不含任何 AC_* 凭据值。
+-----------
+  * .env 由部署环境提供，不进镜像；部署模板 .env.example 只给占位键。
+    必填 6 项凭据（缺失时配置校验返回退出码 2）：
+      AC_SFTP_HOST / AC_SFTP_USER / AC_SFTP_PASSWORD
+      AC_MODEL_BASE_URL / AC_MODEL_NAME / AC_MODEL_KEY
+    业务线启用集合 AC_PROFILES（默认 frontline,suixiao,zhixiao），
+    AC_SFTP_PORT 默认 22；其余平台级键见 .env.full.example 参考清单。
+    凭据由应用 config/env.py 在启动时读取，进程环境变量优先于 .env；
+    自定义 .env 路径用 AI_COMMENT_ENV_FILE 指定，run.sh 会注入 -e，
+    使 CLI 与 HEALTHCHECK 短命进程读到同一份路径口径。
+  * 环境变量清单（run.sh 读取，全部可覆盖）：
+      IMAGE, CONTAINER_NAME, WORKING_DIR, PROJECT_ROOT_OVERRIDE,
+      DETACH, SECCOMP_OPT, TZ, STARTUP_CHECK_SECONDS,
+      AC_RUN_LOG, RUN_LOG_MAX_BYTES, RESTART_POLICY,
+      DOCKER_LOG_LIMIT, DOCKER_LOG_MAX_SIZE, DOCKER_LOG_MAX_FILE,
+      AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD, AI_COMMENT_ENV_FILE
+      全局选项 --seccomp <值> 与 SECCOMP_OPT 等价。
+  * 端口解析口径「命令行 > .env > 默认」在本项目没有落点：
+    没有进程监听端口，AC_SFTP_PORT 与 AC_MODEL_BASE_URL 里的端口都是出站对端端口，
+    因此 run.sh 不解析端口、不拼 -p；-e TZ=${TZ_VALUE} 固定注入，默认值 Asia/Shanghai。
 
 3. 用 run.sh 启动
-------------------
-  chmod +x run.sh
-  骨架：set -euo pipefail；固定 --name（CONTAINER_NAME 可覆盖）；默认 DETACH=1 后台且
-  不加 --rm；DETACH=0 前台才加 --rm -i [-t]；一次性/交互模式未显式设 DETACH 时自动
-  保持前台。全部模式与环境变量见 ./run.sh help（usage()），与本节一一对应。
-  本次交付的 run.sh 默认 IMAGE=ai_comment:selfcontained（归档标签）；路径 A 镜像
-  须显式 IMAGE=ai_comment:runtime-selfcontained ./run.sh。
+-----------------
+  ./run.sh [--seccomp unconfined|0|<profile.json>] [模式] [参数...]
 
   模式（与 usage() 一一对应）：
-    ./run.sh                        # schedule 默认：后台常驻，全部启用业务线
-    ./run.sh all                    # 同上（别名）
-    DETACH=0 ./run.sh schedule      # 前台实时日志
+    schedule/all    默认：后台启动常驻调度，同时运行全部启用业务线
+    once YYYY-MM-DD 立即跑一次流水线，必带 --profile，可加 --spec 1|2|3
+    check           python3 -m ai_comment --check 离线自检，可透传 --profile
+    cli <参数...>    透传参数给 python3 -m ai_comment
+    exec <命令...>   透传任意命令覆盖 CMD（scratch 归档镜像用它替代 shell）
+    cleanup         python3 -m ai_comment --cleanup-only 保留期清理
+    test            python3 -m unittest discover -s tests -v 离线回归
+    shell           进入 /bin/sh（仅标准 Dockerfile 镜像有 shell）
+    logs            跟踪常驻容器日志（docker logs -f，不停容器）
+    stop            归档日志后停止并删除常驻容器（释放容器名）
+    help            显示 usage()
+
+  DETACH 默认 1（后台）：docker run -d，不加 --rm，失败时容器与日志都保留；
+  DETACH=0 为前台：加 --rm -i [-t]，退出即清理。
+  一次性/交互模式（once/check/cli/exec/cleanup/test/shell）在未显式设 DETACH 时
+  自动保持前台；需要后台跑一次性任务请显式 DETACH=1。
+  示例：
+    ./run.sh
+    DETACH=0 ./run.sh schedule
     ./run.sh once 2025-12-21 --profile frontline --spec 2
-    ./run.sh once 2025-12-01 --profile=suixiao --spec 2
-    ./run.sh check                  # 离线自检，可加 --profile suixiao
-    ./run.sh cli --check --profile zhixiao    # 透传给 python3 -m ai_comment
+    ./run.sh check --profile suixiao
     ./run.sh exec python3 -c 'import os;print(os.getuid(),os.getgid())'
-    ./run.sh cleanup                # --cleanup-only 保留期清理
-    ./run.sh test                   # python3 -m unittest discover -s tests -v
-    ./run.sh shell                  # 进入 /bin/sh（仅路径 A 镜像有 shell）
-    ./run.sh logs                   # docker logs -f，不停容器
-    ./run.sh stop                   # 归档日志后删除常驻容器
-    ./run.sh help
+    ./run.sh test
+    ./run.sh logs
+    ./run.sh stop
+  shell 模式只适用于有 /bin/sh 的标准 Dockerfile 镜像；自包含 scratch 型归档
+  请用 exec 模式替代，例如 ./run.sh exec python3 -m ai_comment --check。
 
-  环境变量（与 usage() 一一对应）：
-    IMAGE / CONTAINER_NAME / WORKING_DIR / PROJECT_ROOT_OVERRIDE / DETACH /
-    SECCOMP_OPT / TZ / STARTUP_CHECK_SECONDS / AC_RUN_LOG /
-    RUN_LOG_MAX_BYTES / RESTART_POLICY / DOCKER_LOG_LIMIT /
-    DOCKER_LOG_MAX_SIZE / DOCKER_LOG_MAX_FILE / AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD /
-    AI_COMMENT_ENV_FILE
-    AI_COMMENT_ENV_FILE=/app/custom.env ./run.sh   # 自定义 .env 路径，run.sh 注入 -e
-    STARTUP_CHECK_SECONDS=0 ./run.sh   # 关闭启动后秒退自检
-    RESTART_POLICY=no ./run.sh         # 关闭长驻容器自动拉起
-    DOCKER_LOG_LIMIT=0 ./run.sh        # daemon 非 json-file 驱动时关闭 --log-opt
-    SECCOMP_OPT=0 ./run.sh             # 关闭 seccomp 放开（回到 daemon 默认 profile）
-    ./run.sh --seccomp /path/profile.json schedule   # 自定义 seccomp profile
+4. 容器命名、日志与清理
+------------------------
+  * 常驻容器名固定 CONTAINER_NAME（默认 ai_comment）；一次性/交互模式自动使用
+    <CONTAINER_NAME>-task-<时间戳>-<PID> 的独立名字，不占常驻容器名。
+  * prepare_name：同名常驻容器 running 时拒绝启动（提示用 ./run.sh logs 或 stop）；
+    exited 时先 archive_logs 再清理，然后继续启动。
+  * archive_logs 把 docker logs --timestamps 追加到挂载卷内持久文件
+    AC_RUN_LOG（默认 <项目根>/output/run.log），容器删掉数据不丢；
+    trim_run_log 在超过 RUN_LOG_MAX_BYTES（默认 20 MiB）时只保留最近一半。
+  * 后台模式不使用 --rm：排查用 ./run.sh logs 或 less output/run.log；
+    排查完 ./run.sh stop，下次 ./run.sh 会归档旧日志再重建。
+  * 长驻模式带 --restart <RESTART_POLICY>（默认 unless-stopped）与
+    --log-opt max-size/max-file 轮转（DOCKER_LOG_LIMIT=0 可关闭）。
 
-  常驻不接受 --profile 指定单条启动；--profile 只用于 --check / --once 定位。
-  一次性任务用 <容器名>-task-<时间戳>-<pid> 独立名，常驻运行时可直接补跑；
-  同业务线并发互斥由应用内 fcntl 锁 output/.batch.<业务线>.lock 承担。
+5. 端口口径
+-----------
+  无 HTTP server、无监听端口、无 EXPOSE、无 -p 映射；
+  docker run 参数行里不会出现 -p，也没有「端口解析值」参与进程监听。
+  AC_SFTP_PORT 与 AC_MODEL_BASE_URL 中的端口都是出站对端端口，不映射到容器。
+  与端口无关但会注入的是 -e TZ=${TZ_VALUE}（默认 Asia/Shanghai），
+  调度时刻与文件名内 14 位时间戳按进程本地时间计算。
 
-4. 容器命名、日志与清理；运行时公共段落位与冲突
-------------------------------------------------
-  * --name：常驻 ai_comment（CONTAINER_NAME 覆盖），一次性任务独立名。
-    prepare_name：running 拒绝；exited 先 archive_logs 再 docker rm -f。
-  * 后台（DETACH=1）不加 --rm，秒退留证；前台（DETACH=0）加 --rm -i [-t]。
-    archive_logs 用 docker logs --timestamps 追加到挂载卷内
-    <项目根>/output/run.log（AC_RUN_LOG 可覆盖，但应留在挂载卷内），
-    trim_run_log 超过 RUN_LOG_MAX_BYTES（默认 20 MiB）只保留最近一半；
-    容器删掉日志仍可查。
-  * STARTUP_CHECK_SECONDS（默认 3）秒退自检：读 RestartCount，>0 告警崩溃循环；
-    状态非 running 时归档日志、打印启动日志、非 0 退出则保留容器现场。
-  * 长驻模式 schedule/all + 后台：--restart unless-stopped（RESTART_POLICY 覆盖）
-    与 --log-opt max-size=10m --log-opt max-file=3（DOCKER_LOG_LIMIT=0 可关）。
+6. 进程结构与启动后自检
+------------------------
+  * 常驻容器内 PID 1 为 python3 -m ai_comment，同时调度全部启用业务线，
+    每条业务线独立监督、异常隔离；HEALTHCHECK 另起短命进程探 PID 1 与状态心跳。
+  * STARTUP_CHECK_SECONDS（默认 3，0 = 关闭）：后台启动后等待该秒数，
+    读 RestartCount 判断崩溃循环并告警；容器已退出时归档日志并回显启动日志，
+    exit != 0 时报错退出、容器保留；exit = 0 正常结束则自动清理。
+  * 启动回显逐项打印实际落位：模式、容器、镜像、挂载、用户、seccomp、
+    时区、命令、后台/前台，可与第 7 节参数速查逐项对照。
 
-  运行时公共段（五件套：变量 → DOCKER_ARGS 落位 → 启动回显 → 目的与冲突 → 文档与验证）：
-  (1) 非 root：HOST_UID="$(id -u)"、HOST_GID="$(id -g)" → --user "${HOST_UID}:${HOST_GID}"
-      → 回显「用户 : …（非 root，与当前终端一致）」。目的：避免挂载卷内 inbox/output
-      产物目录出现 root 属主。冲突：镜像 config.User=0:0 会被运行时覆盖，属运行时参数，
-      不进 config；目录属主须与当前终端一致。
-  (2) seccomp：SECCOMP_OPT（默认 unconfined，--seccomp 覆盖）→
-      --security-opt seccomp=<值>（SECCOMP_OPT=0 时不落位）→ 回显实际生效值。
-      目的：放开系统调用过滤以适配本机内核/挂卷场景；冲突：隔离强度低于 daemon
-      默认 profile，仅在可信内网/排障时使用；不写进镜像 config。
-  (3) 挂卷：PROJECT_ROOT 默认 run.sh 所在目录（PROJECT_ROOT_OVERRIDE 覆盖）→
-      -v "${PROJECT_ROOT}:${WORKING_DIR}" 与 -w "${WORKING_DIR}" 放公共段 →
-      回显「挂载 : … -> /app （整个项目）」。目的：源码、.env、inbox/、output/ 都在
-      宿主机，容器删掉数据不丢；改代码/脚本无需重建镜像；日志也落在该挂载卷内。
-      冲突：挂卷覆盖镜像内 /app（含归档 L3 源码层），容器内以宿主机源码为准。
-  (4) -e TZ：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" → 回显
-      「时区 : -e TZ=…」。目的：文件名日期与调度时刻按进程本地时间计算。
-      端口口径：本项目无监听端口，故不解析 --port / PORT / AC_EXPOSE_PORT，也不产生
-      -p 与「端口」回显；不存在「命令行 > .env > 默认」的 -p 值需要解析。
-  (5) 落位生效范围：以上全部在 DOCKER_ARGS 公共段，后台、前台、一次性任务全部生效；
-      启动回显逐项打印实际值，便于与 fake docker 捕获的 docker run 参数行核对。
+7. 运行参数速查与等价命令
+--------------------------
+  实际拼出的公共段（后台/前台/一次性任务都生效）：
+    --name <ACTIVE_CONTAINER_NAME>
+    --user "${HOST_UID}:${HOST_GID}"            # 非 root，与当前终端一致
+    --security-opt seccomp=<SECCOMP_OPT>         # 默认 unconfined；SECCOMP_OPT=0 不传
+    -v "${PROJECT_ROOT}:${WORKING_DIR}"         # 默认 <项目根>:/app，整个项目
+    -w <WORKING_DIR>
+    -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e TZ=<TZ_VALUE>
+    [-e AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD=...]（设置时）
+    [-e AI_COMMENT_ENV_FILE=...]（设置时）
+  后台再加 -d，常驻模式再加 --restart 与 --log-opt；前台再加 --rm -i [-t]。
+  无 -p（见第 5 节）。--user 与 --security-opt 是运行时参数，不写进镜像 config。
 
-  绕过 run.sh 的等价命令（必须带齐参数；以 schedule 为例）：
-    docker run -d --name ai_comment \
-      --user "$(id -u):$(id -g)" \
-      --security-opt seccomp=unconfined \
-      -v "<项目根>:/app" -w /app \
+  绕过 run.sh 的等价命令须带齐同样参数，例如常驻后台：
+    docker run --name ai_comment --user "$(id -u):$(id -g)" \
+      --security-opt seccomp=unconfined -v "$PWD:/app" -w /app \
       -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e TZ=Asia/Shanghai \
-      --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 \
+      --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 -d \
       ai_comment:selfcontained python3 -m ai_comment
-  前台把 -d/--restart/--log-opt 换成 --rm -i [-t]。无 -p。
-
-5. 自行构建或导入镜像（两条路径各自适用场景）
-----------------------------------------------
-  路径 A｜标准 Dockerfile（联网 + daemon 直接 build）：
-    适用：开发/CI 有可达镜像仓库与 PyPI 源、可接受每次 build 解析依赖；
-    依赖层单独成层、源码层在后；HEALTHCHECK 探 PID 1 与各线心跳；无 EXPOSE。
-      docker build -t ai_comment:runtime-selfcontained .
-      IMAGE=ai_comment:runtime-selfcontained ./run.sh
-    基础镜像 python:3.12-slim，需 apt 装 tzdata、pip 装 requirements.txt。
-  路径 B｜自包含归档（docker save / Image Spec v1.2，本次已实际交付）：
-    适用：离线内网、镜像仓库不可达、要求 load 后无需拉基础镜像/无需联网装依赖即可 run。
-      docker load -i ai_comment-selfcontained.tar     # 归档标签 ai_comment:selfcontained
-      docker image inspect ai_comment:selfcontained
-      ./run.sh                                       # 默认即该标签
-    三层：L1 本机精简 Python 3.12.12 运行时 + 按 DT_NEEDED 递归闭包展开的最小系统库
-    （全部实体文件）+ CA 证书 / Asia/Shanghai / nsswitch；L2 requirements.txt 的
-    离线 wheels 展开到 /opt/deps；L3 codeload 包体源码与构建文件到 /app。
-    运行时路径 /opt/python/bin/python3，库目录 /usr/lib/x86_64-linux-gnu、/lib64、
-    /opt/python/lib，PYTHONPATH=/opt/deps、LD_LIBRARY_PATH 与库目录一致；
-    PT_INTERP /lib64/ld-linux-x86-64.so.2 在合并视图内为实体文件，全层无符号链接。
-    两条路径都按 -v <项目根>:/app 运行，容器内以宿主机源码为准，改代码/脚本无需重建镜像。
-
-6. 端口口径（无监听、无映射）
-------------------------------
-  本项目无 HTTP server、无监听端口、无路由：AC_SFTP_PORT（默认 22）与
-  AC_MODEL_BASE_URL 中的端口都是出站对端端口；Dockerfile 不写 EXPOSE，
-  run.sh 不解析 --port / PORT / AC_EXPOSE_PORT，也不产生 -p 与「端口」回显。
-  HEALTHCHECK 探 PID 1 存活 + 状态心跳、不探端口；离线自检仍用 ./run.sh check。
-  归档 config.ExposedPorts = {}；fake docker 捕获的参数行中不存在 -p。
-
-7. 进程结构与启动后自检；本机不可验证边界；部署机复验步骤
-----------------------------------------------------------
-  容器内 PID 1 = python3 -m ai_comment（常驻）；cli.run_all_scheduled 用
-  asyncio.gather 为每条启用业务线各起一个监督循环；无 HTTP 路由、无后台 Web 线程。
-  批次内按 sftp_get → ai_comment → sftp_put 顺序执行；同步 IO 走 asyncio.to_thread。
-
-  本机不可验证项的明确边界：
-    * 无 docker 二进制、无 docker daemon、无 /var/run/docker.sock：
-      真实 docker load / docker run / docker logs / HEALTHCHECK 由 daemon 执行、
-      RestartCount 观察与运行状态均「本机不可验证」。已按第 6 节(3) 做 execve
-      等价验证（归档内 loader 显式加载 + unshare -Ur 后 chroot 自检），并把
-      fake docker 参数捕获作为运行时参数闭环，但二者都不等于真实 docker run。
-    * 外部依赖（SFTP 主机、OpenAI 兼容模型服务）不可达：--once 全链路业务接口
-      未实测，须单列；--check / --cleanup-only / unittest 离线回归不连外部服务。
-    * chroot 首次尝试（非 user namespace）失败原文：
-      "chroot: cannot change root directory to '...': Operation not permitted"。
-      unshare -Ur 后 chroot 首轮因合并视图无 /dev/urandom 失败原文：
-      "Fatal Python error: _Py_HashRandomization_Init: failed to get random numbers"；
-      补 PYTHONHASHSEED=0 + PYTHONPATH=/app:/opt/deps（等价 WorkingDir=/app 与
-      挂卷源码）后成功。这些是等价验证的限定条件，不是归档层缺陷。
-
-  交付前 / 部署机复验的 diffID 等价自查（可复跑命令，不只是结论）：
-    python3 check_diffid.py ai_comment-selfcontained.tar     # 或传解包后的归档目录
-    sha256sum ai_comment-selfcontained.tar                    # 须 = 792d8a63…bf8
-  判据：逐层 go_consumed == len(layer.tar)（EOF 标记之后无字节），且
-        sha256(消费字节流) == sha256(完整文件) == config.rootfs.diff_ids[i]。
-  本次实测六值对照（脚本输出，三层全部通过、退出码 0）：
-    L1 go_consumed=78965248 len=78965248 差=0  消费流=完整文件=diff_ids[0]=e3f393c6…2adb26fe
-    L2 go_consumed=32814080 len=32814080 差=0  消费流=完整文件=diff_ids[1]=c195f865…6263e2a89
-    L3 go_consumed=515072   len=515072   差=0  消费流=完整文件=diff_ids[2]=0c86c337…9d895c654
-    config 文件名 = config 内容哈希 = e561324c…4319703d4；层数 3 == diff_ids 数 3
-  该结果覆盖 docker load 的 apply layer / diffID 校验环节；本机无 daemon 时仅为
-  语义等价证据，真实 docker load 通过与否仍须部署机复验，不得据此宣称已上线可用。
-
-  部署机复验命令清单（含区分「可执行文件不存在」与「PT_INTERP 断链」的探活）：
-    docker load -i ai_comment-selfcontained.tar 2>&1 | tee load.err
-      # 保留报错现场；若出现 wrong diff id ... "sha256:<hex>"，取该 hex 与
-      # 第 0 节 diff_ids 逐位对号即可判定落在哪层（hex 即声明值，不是 daemon 计算值）
-    docker image inspect ai_comment:selfcontained \
-      --format '{{.Config.Cmd}} {{.Config.WorkingDir}} {{.Config.User}} {{.Config.ExposedPorts}}'
-    # 探活 A：可执行文件不存在 vs PT_INTERP 断链（exit 126/127 与 stderr 可区分）
-    docker run --rm --entrypoint /opt/python/bin/python3 ai_comment:selfcontained -V
-      # 正常输出 Python 3.12.12；若报 "No such file or directory" 且 errno 来自
-      # loader，说明 /lib64/ld-linux-x86-64.so.2 在合并视图内断链（L1 问题）；
-      # 若报 "executable file not found"，说明 /opt/python/bin/python3 缺失（L1 问题）。
-    docker run --rm --entrypoint /lib64/ld-linux-x86-64.so.2 ai_comment:selfcontained \
-      --inhibit-cache --library-path /usr/lib/x86_64-linux-gnu:/lib64:/opt/python/lib \
-      /opt/python/bin/python3 -c 'import ai_comment,aiohttp,paramiko;print("deps ok")'
-    # 最小 docker run（带齐运行时参数）
-    docker run -d --name ai_comment --user "$(id -u):$(id -g)" \
-      --security-opt seccomp=unconfined -v "<项目根>:/app" -w /app \
+  一次性自检同样要带 --user / --security-opt / -v / -w / -e TZ，例如：
+    docker run --rm -i --name ai_comment-task --user "$(id -u):$(id -g)" \
+      --security-opt seccomp=unconfined -v "$PWD:/app" -w /app \
       -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e TZ=Asia/Shanghai \
-      --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 \
-      ai_comment:selfcontained python3 -m ai_comment
-    # HEALTHCHECK 状态与 RestartCount 观察
-    docker inspect -f '{{.State.Health.Status}} {{.State.Status}} {{.RestartCount}}' ai_comment
-    docker inspect -f '{{range .State.Health.Log}}{{.ExitCode}} {{.Output}}{{end}}' ai_comment
-    docker logs --timestamps ai_comment
-    ./run.sh check ; ./run.sh test ; ./run.sh logs ; ./run.sh stop
+      ai_comment:selfcontained python3 -m ai_comment --check
 
-8. 常见问题 Q&A（含验证方式）；故障复盘位
-------------------------------------------
-  Q: 怎么确认非 root？
-     A: 路径 A 镜像可 ./run.sh shell 后执行 id，应显示与宿主机一致的 uid/gid；
-        路径 B 的 scratch 型归档无 /bin/sh，替代方式为
-        ./run.sh exec python3 -c 'import os;print(os.getuid(),os.getgid())'；
-        也可直接看启动回显「用户 : …（非 root，与当前终端一致）」或
-        docker inspect -f '{{.Config.User}}' ai_comment 看运行时覆盖值。
-  Q: seccomp 放开会不会降低隔离？怎么验证生效值？
-     A: 会，隔离强度低于默认 profile，仅在可信环境使用；SECCOMP_OPT=0 完全不传
-        --security-opt（回到默认），其它值可指向自定义 profile。验证：
-        启动回显「seccomp : …」；docker inspect -f '{{.HostConfig.SecurityOpt}}'。
-  Q: 改了代码/脚本要重建镜像吗？
-     A: 不用。-v <项目根>:/app 覆盖镜像内同名内容，容器内以宿主机源码为准；
-        验证：改一个源码文件后 ./run.sh check，或直接看启动回显的「挂载 : …」。
-  Q: 凭据怎么给？会不会被打进镜像？
-     A: 6 项 AC_* 凭据写宿主机 <项目根>/.env，或 docker run -e 逐个注入；
-        .dockerignore 排除 .env/.env.*（仅保留 .env.example），归档 L3 也排除 .env，
-        config.Env 只留占位说明。验证：./run.sh exec python3 -c
-        'import os;print([k for k in os.environ if k.startswith("AC_")])'。
-  Q: 端口参数与 -p 映射去哪了？
-     A: 应用无监听端口，Dockerfile 不写 EXPOSE，默认也无 -p，不会漏配。
-        验证：./run.sh help、第 6 节与 fake docker 参数行。
-  Q: 启动秒退 / 缺配置？
-     A: ./run.sh logs 或 less output/run.log；退出码 2 打印缺少的键名；
-        ./run.sh check 可提前自检（strict=False，不要求凭据）；修完 ./run.sh stop
-        再 ./run.sh（旧容器日志自动归档）。exit=3 为运行失败（带 traceback）。
-  Q: 补跑报「另一实例持有批次锁」？
-     A: 该业务线常驻批次正在跑，退出码 3 属预期；等它结束再补，不要停服、
-        不要手动删 output/.batch.<业务线>.lock。锁按业务线隔离。
-  Q: --profile 报错 / 三条线怎么启？
-     A: 常驻不接受 --profile；默认 ./run.sh 即全部，各线并行互不阻塞；
-        临时停用某条改 .env 的 AC_PROFILES 后重启容器。
-  Q: 怎么核对 run.sh 真的拼出了 --user / --security-opt / -v / -e TZ？
-     A: 用 fake docker（PATH 前置一个把 "$@" 写入捕获文件的脚本）跑
-        ./run.sh schedule 与 SECCOMP_OPT=0 ./run.sh，比对捕获的 docker run 参数行
-        与启动回显；等价绕过命令见第 4 节，必须带齐同一组 -v / --user /
-        --security-opt / -e TZ，且不应出现 -p。
-  Q: 路径 A 与路径 B 怎么选？
-     A: 有可达镜像仓库/PyPI 源且要迭代依赖 => 路径 A 直接 build（显式
-        IMAGE=ai_comment:runtime-selfcontained）；离线内网、仓库不可达、要求
-        load 后即可 run => 路径 B 的 ai_comment-selfcontained.tar（默认标签）。
-        包体内 how_to_run.txt 第 5 节写「仓库不附带可直接 docker load 的镜像包，
-        由部署环境提供」，与本次实际交付的归档不同：本次已生成并闭环校验归档，
-        故以本文档第 5 节为准；这是与范本项目的模式差异之一。
-        其它差异：交付的 Dockerfile 按路径 A 规范新增 COPY . /app（包体内版本
-        刻意不 COPY 源码）；交付的 run.sh 默认 IMAGE 改为归档标签。
-  Q: 容器显示 healthy 但批次一直失败，怎么看？
-     A: 读 output/.batch.<业务线>.status：last_result / last_failure_at / last_error /
-        consecutive_failures；也可用 ./run.sh exec python3 -m ai_comment.runtime.healthcheck
-        查看当前判定。默认不因单线失败置整体 unhealthy。
-  Q: 从别处启动 / 装到 site-packages 后产物跑哪去了？
-     A: 项目根默认取启动时 cwd；在进程环境变量中显式设 AC_PROJECT_ROOT 指向项目根
-        即可（模块导入时求值，写在 .env 里不生效）。容器挂卷模式由 -w /app 与
-        -v <项目根>:/app 保证，无需设置。
-  Q: output/ 权限错误？
-     A: 确认宿主机项目目录属主是 $(id -u):$(id -g)；--user 与之一致即可，
-        不要把日志归档路径指到挂载卷外。
+8. 常见问题 Q&A（验证方式）
+---------------------------
+  Q 怎么确认非 root？
+    ./run.sh exec id   （自包含 scratch 归档无 shell 时改用
+    ./run.sh exec python3 -c 'import os;print(os.getuid(),os.getgid())'）
+    输出应与宿主机 id -u / id -g 一致；启动回显也有「用户 : …（非 root，与当前终端一致）」。
 
-  Q: 交付前怎么自己确认归档不会在 docker load 阶段报 wrong diff id？
-     A: 跑 python3 check_diffid.py ai_comment-selfcontained.tar（随包提供），
-        看三层是否都满足 go_consumed == len(layer.tar) 且
-        sha256(消费流) == sha256(完整文件) == config.diff_ids[i]；退出码 0 才放行。
-        仅核对「diff_ids == sha256(完整 layer.tar 文件)」不算通过 —— 文件与声明
-        可能同时含 EOF 之后的 padding，与 daemon 计算值一起偏差（本次根因）。
-        完整命令与实测六值对照见第 7 节；该自查是语义等价证据，真实 load 仍须复验。
-  Q: 哈希为什么都是裸 hex、层目录名为什么等于 chain id？
-     A: config.rootfs.diff_ids / config 文件名 / chain id / 层目录名 / json.id,parent /
-        repositories 一律裸 64 位 hex，不带 sha256: 前缀（daemon 比较的是裸 hex）；
-        层目录名必须等于 sha256(prev + " " + diff_id) 递推的 chain id，不得沿用
-        diff_id。验证：python3 check_diffid.py 的输出里目录名与第 0 节 chain_ids 逐位对照，
-        再看 manifest.json Layers 与 repositories 顶层 id 是否等于末层 chain id。
-  Q: docker load 报 "wrong diff id calculated on extraction" 怎么定位和修？
-     A: 该错误发生在 daemon apply 层阶段（截图已先打印 Loaded image:
-        ai_comment:selfcontained，说明 manifest/config 解析成功），报错里的
-        sha256:84254e95… 正是首次交付的 L1 diff_id，故定位到
-        <L1 chain id>/layer.tar 这一层文件，不是 run.sh、不是凭据、不是端口。
-        根因：Python tarfile 以 GNU_FORMAT 写 tar 时会在两个结束零块之后补零到
-        10240 记录边界（旧 L1 layer.tar 78970880 字节、恰为 10240 倍数，尾部多
-        5632 字节填充）；而我们把「含填充的完整文件」sha256 写进 config.diff_ids。
-        Docker daemon 用 Go archive/tar 语义消费该流、读到结束标记即停，其 digester
-        算出的 diffID 只覆盖到结束标记（旧 L1 为 f78a9f8f…），与声明值不符即报错。
-        修复：层 tar 改 USTAR_FORMAT，并裁剪到「最后一个非全零块 + 1024 字节结束
-        标记」，使 sha256(完整文件) == daemon 计算值；三层全部重建，重算 config
-        文件名 / diff_ids / chain id / 目录名 / repositories / 归档 sha256，
-        本文件第 0 节同步更新。未改 run.sh / Dockerfile / .dockerignore。
-        验证：新增「daemon 侧 diffID 等价校验」，按 Go tar 消费语义对每层计算
-        go_consumed 与 sha256(consumed)，三层均与 config.diff_ids 一致；并重跑
-        第 6 节 (1)~(7) 全部。部署机请重新 docker load 新的
-        ai_comment-selfcontained.tar（sha256 792d8a63…），旧包作废。
-        若仍报错：先执行
-        docker load -i ai_comment-selfcontained.tar 2>&1 | tee load.err，
-        把报错里的 sha256 与本文档第 0 节的 diff_ids 逐位对上，即可判定落在哪层；
-        再按「定位到具体层/文件 → 重建归档 → 重算第 5 节全部哈希 → 更新本文档」
-        处理，不得只改 run.sh 或文档后宣称修复。
+  Q seccomp 生效值怎么确认？
+    看启动回显的「seccomp : …」行；SECCOMP_OPT=0 时回显「未启用」且参数行无
+    --security-opt，改成 profile 路径时回显该路径。用 ./run.sh help 看全局选项。
 
-  故障复盘位（启动失败 → 定位到具体层/文件 → 重建归档 → 同步更新文档）：
-    * 第 1 次（构建期，非部署机反馈）：第 6 节(2) 初版判不通过，根因定位到 L1
-      文件 usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30 与 libcrypt.so.1.1.0
-      —— 系统库按宿主机 resolve() 后实体名落位，而 ELF 的 DT_NEEDED 是 SONAME，
-      导致归档 loader 回落宿主机 /lib/x86_64-linux-gnu。修复：闭包一律按 SONAME
-      落位；重建 L1、重算全部哈希（4ef498db… / 90799b56… / b622a202… 作废）。
-    * 第 2 次（部署机反馈，本次）：docker load 报
-      `Error unpacking image ai_comment:selfcontained: apply layer error ...
-       wrong diff id calculated on extraction "sha256:84254e95…"`。
-      定位：报错哈希 = 首次交付的 L1 diff_id 84254e95…，故落在 L1 的 layer.tar
-      字节流与 config.rootfs.diff_ids[0] 的对应关系上。实测旧三层 layer.tar
-      大小均为 10240 倍数、尾部含多余全零填充；按 Go tar 消费语义算出的
-      diffID 分别为 f78a9f8f… / eb16487e… / 0f2b2b6f…，与声明的
-      84254e95… / 3a5db51e… / ac2de9f9… 全部不符。修复：层 tar 改 USTAR +
-      裁剪填充；三层重建，重算第 5 节全部哈希（config 08389b87…、
-      chain 3993499e…/6b6a2977…/27b9d7f3…、归档 5ed86fbd… 作废，
-      改为 e561324c… / a981811a…/8528128d…/9520ebef… / 792d8a63…），
-      第 0 节与本 Q&A 同步更新；重跑 (1)~(7) 全通过，新增 diffID 等价校验通过。
-    * 第 3 次（交付包同步问题，非归档层缺陷）：交付 zip 未同步修订版 v2 要求的
-      可复跑 diffID 自查命令、六值对照、裸 hex 口径，包内也缺 check_diffid.py；
-      且回归实证期间目录内归档曾被错误样本 411f8d61… 覆盖、与本文档第 0 节记录值
-      不符。处理：从交付 zip 解出正确归档复原（现 792d8a63… 与本文档一致），
-      check_diffid.py 纳入交付包，补写第 0 节口径、第 7 节自查命令与六值对照、
-      第 8 节 Q&A，重新打包为 ai_comment_部署交付_修订版.zip，旧 zip 作废。
-      层 tar 未改动，故第 0 节哈希无需重算。
-    * 后续若再次失败：仍按上述四步处理，不得只改 run.sh 或文档后宣称修复。
-    * 边界声明：归档格式自洽、ldd 绿、离线导入成功、fake docker 参数核对各自
-      只覆盖单一环节，不得互相替代、不得组合成「可运行 / 已上线可用」结论。
-      本机无 docker daemon，本次修复的「docker load 通过」仍须部署机复验确认。
+  Q 挂载生效怎么确认？
+    看回显「挂载 : <项目根> -> /app （整个项目）」；在宿主机项目根新建文件后
+    ./run.sh exec python3 -c 'import os;print(os.path.exists("/app/<文件名>"))' 应为 True；
+    容器内改代码/脚本无需重建镜像。
+
+  Q 日志落盘怎么确认？
+    ./run.sh stop 或下次 ./run.sh 启动时会执行 archive_logs；查看
+    <项目根>/output/run.log（或 AC_RUN_LOG 指定路径）是否有带时间戳的归档段；
+    RUN_LOG_MAX_BYTES 控制限长，容器 json-file 日志轮转由 DOCKER_LOG_* 控制。
+
+  Q 怎么确认容器名、重启与自检？
+    docker inspect -f '{{.State.Status}} {{.RestartCount}}' ai_comment；
+    STARTUP_CHECK_SECONDS 秒退自检会在崩溃循环时给出告警。
+
+  Q 怎么确认时区与配置注入？
+    看回显「时区 : -e TZ=...」；容器内 python3 -c 'import time;print(time.tzname)'
+    应为 ('CST', 'CST')。自定义 .env 路径看回显「配置 : -e AI_COMMENT_ENV_FILE=...」。
+
+  Q 一次性任务为什么前台？
+    once/check/cli/exec/cleanup/test/shell 未显式设 DETACH 时自动 DETACH=0；
+    想后台跑请显式 DETACH=1，并注意一次性容器名带时间戳后缀。
+
+  Q 本手册与 ./run.sh help 不一致时以谁为准？
+    以 run.sh 的 usage() 与实际参数行为为准；本文第 3/7 节与之一一对应。
