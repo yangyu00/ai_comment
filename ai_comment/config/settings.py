@@ -3,11 +3,16 @@
 - ``Settings`` 及其两个子配置的字段默认值直接引用 ``config/defaults.py`` 的
   ``PLATFORM_SETTING_DEFAULTS``（唯一事实源，不含任何业务线专属值）；
   命名、调度、轮询、身份标识等业务差异由 ``profiles/<name>/`` 的 ``SETTING_DEFAULTS`` 差异补丁
-  给出，``from_env()`` 逐层合并，同名 ``AC_*`` 仍为最高优先级。
+  给出，``from_env()`` 逐层合并。
+- **业务线契约键不可被环境变量覆盖**：三条业务线共用同一份 env，若允许同名
+  覆盖命名/调度类键，一个值会同时作用于三个实例、抹平差异补丁（前缀/后缀/调度串线）。
+  契约键 = ``_PROFILE_RESERVED_FIELDS`` ∪ 各业务线差异补丁声明的键，env 中出现即报配置错；
+  只有平台级键（凭据、并发、保留期、可观测性、两个本地目录等）接受同名覆盖。
 - ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
   默认值由 ``dataclasses.fields()`` 派生。
 - 项目根 = 模块导入时的启动工作目录（容器 ``-w /app``，裸机在项目根运行），
-  源码挂载与安装到 site-packages 行为一致。
+  源码挂载与安装到 site-packages 行为一致。求值早于 ``apply_env_file()``，
+  故 ``AC_PROJECT_ROOT`` 只能来自进程环境变量，不能写在 ``.env`` 里。
 - ``transport_config()`` 是流水线任务唯一的运行时配置来源，含已解析好的四个路径。
 """
 
@@ -18,6 +23,7 @@ import logging
 import os
 from dataclasses import MISSING, dataclass, field
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Mapping, Optional
 
@@ -26,6 +32,9 @@ from ai_comment.profiles import DEFAULT_PROFILE, PROFILE_NAMES, get_profile
 
 def _resolve_project_root() -> Path:
     """项目根唯一解析点：显式 AC_PROJECT_ROOT 优先，否则回落到启动时工作目录。
+
+    本函数在模块导入时求值，早于 ``apply_env_file()``，因此只认进程环境变量；
+    写在 ``.env`` 里的同名键不会生效（文档口径已同步限定）。
 
     容器挂卷模式（``-v <项目根>:/app -w /app``）不需要设置；安装到 site-packages
     后从别处启动、或工作目录与项目根不一致时，必须显式指定，避免产物静默落到别处。
@@ -68,7 +77,8 @@ class Settings:
     input_suffix: str = PLATFORM_SETTING_DEFAULTS["input_suffix"]      # 空 = 回落 file_main_suffix
     output_suffix: str = PLATFORM_SETTING_DEFAULTS["output_suffix"]     # 空 = 回落 file_main_suffix
 
-    # 平台公共默认（引用 defaults.py 单源）；from_env() 再叠业务线差异补丁与 AC_* 覆盖
+    # 裸值只是平台中性兜底；from_env() 合并「平台公共默认 → 业务差异补丁 → 平台级覆盖」
+    # 后，契约键必被前两层定值，裸值不会进入生产实例（Settings() 仍可构造裸实例）
     update_hour: int = 0
     update_minute: int = 0
     update_second: int = PLATFORM_SETTING_DEFAULTS["update_second"]
@@ -216,12 +226,15 @@ class Settings:
                  profile: Optional[str] = None) -> "Settings":
         """构造单条业务线的配置实例。
 
-        合并顺序：平台公共默认（dataclass 字段默认值引用 defaults.py）→ 业务线差异补丁 →
-        同名 ``AC_*`` 环境变量（最高优先级）。``profile`` 由平台常驻调度显式注入，
+        合并顺序：平台公共默认（dataclass 字段默认值引用 defaults.py）→ 业务线差异补丁
+        → 平台级同名环境变量覆盖。业务线契约键（命名/调度/轮询/目录差异等）由差异补丁或
+        平台公共默认定死，``reject_contract_overrides()`` 会拒绝 env 中的同名键，避免
+        三条业务线共用一份 env 时互相串线。``profile`` 由平台常驻调度显式注入，
         ``AC_PROFILE`` 仍可用于单实例构造（``--check`` / ``--once`` 定位与离线测试）。
-        凭据等平台级配置始终来自同一份 env。
+        凭据等平台级配置始终来自同一份 env，子配置字段也走同一套合并口径。
         """
         e = env if env is not None else os.environ
+        reject_contract_overrides(e)
         profile_name = ((profile or "").strip()
                         or (e.get("AC_PROFILE", "") or "").strip()
                         or _SETTINGS_DEFAULTS["profile"])
@@ -231,30 +244,35 @@ class Settings:
             raise ConfigurationError(str(exc)) from exc
         defaults = {**_SETTINGS_DEFAULTS, **PLATFORM_SETTING_DEFAULTS,
                     **profile_obj.setting_defaults}
+        contract = contract_fields()
+
+        def resolve(spec, fallback, prefix=""):
+            # 子配置在平台公共默认里带 model_ / sftp_ 前缀（如 model_temperature），
+            # dataclass 字段名则是 temperature；按前缀取合并后的值，差异补丁才能生效。
+            value = defaults.get(f"{prefix}{spec.attr}", fallback) if prefix else defaults[spec.attr]
+            # 契约键只认合并后的差异补丁；其余按平台级键读取
+            return value if spec.attr in contract else _read_env(e, spec, value)
 
         # profile 由下面的 profile_name 统一解析（含 AC_PROFILE 兜底）。
-        values = {spec.attr: _read_env(e, spec, defaults[spec.attr])
+        values = {spec.attr: resolve(spec, defaults[spec.attr])
                   for spec in _SETTINGS_FIELDS if spec.attr != "profile"}
-        model_values = {spec.attr: _read_env(e, spec, _MODEL_DEFAULTS[spec.attr])
-                        for spec in _MODEL_FIELDS}
-        sftp_values = {spec.attr: _read_env(e, spec, _SFTP_DEFAULTS[spec.attr])
-                       for spec in _SFTP_FIELDS}
+        model_values = {
+            spec.attr: resolve(spec, _MODEL_DEFAULTS[spec.attr], prefix="model_")
+            for spec in _MODEL_FIELDS
+        }
+        sftp_values = {
+            spec.attr: resolve(spec, _SFTP_DEFAULTS[spec.attr], prefix="sftp_")
+            for spec in _SFTP_FIELDS
+        }
         values["profile"] = profile_name
 
-        raw_types = e.get("AC_TYPE_IDS", "")
-        values["type_ids"] = (
-            frozenset(part.strip() for part in raw_types.split(",") if part.strip())
-            if raw_types.strip()
-            else defaults["type_ids"]
-        )
+        # 以下四项不走 _EnvSpec 声明表；契约键取合并值，两个本地目录属平台级键
+        values["type_ids"] = defaults["type_ids"]
         values["local_input_dir"] = _resolve_dir(
             e, "AC_LOCAL_INPUT_DIR", defaults["local_input_dir"])
         values["local_output_dir"] = _resolve_dir(
             e, "AC_LOCAL_OUTPUT_DIR", defaults["local_output_dir"])
-
-        raw_day = e.get("AC_UPDATE_DAY_OF_MONTH", "")
-        values["update_day_of_month"] = (
-            int(raw_day) if raw_day.strip() else defaults["update_day_of_month"])
+        values["update_day_of_month"] = defaults["update_day_of_month"]
 
         values["sftp"] = SftpSettings(**sftp_values)
         values["model"] = ModelSettings(**model_values)
@@ -374,6 +392,52 @@ _SFTP_FIELDS = (
     _EnvSpec("username", "AC_SFTP_USER"),
     _EnvSpec("password", "AC_SFTP_PASSWORD"),
 )
+
+
+# ---- 业务线契约键：不允许被同名环境变量覆盖 ----
+# 三条业务线共用一份 env。允许覆盖命名/调度类键时，一个值会同时作用于三个
+# Settings 实例，抹平 profile 差异补丁（前缀/后缀/调度/轮询串线）。契约键 =
+# 显式列出的命名/调度/轮询/目录契约键 ∪ 各业务线差异补丁实际声明的键，
+# 新增业务线或新增差异项自动纳入，无需再维护第二张白名单。
+_PROFILE_RESERVED_FIELDS = frozenset({
+    "update_hour", "update_minute", "update_second", "update_day_of_month",
+    "delay_second", "input_prefix", "output_prefix_csv", "file_main_suffix",
+    "input_suffix", "output_suffix", "type_ids", "remote_input_dir",
+    "remote_output_dir", "interval_seconds", "retry_times",
+})
+
+# 不走 _EnvSpec 声明表、由 from_env 特殊解析的键，补进「属性 → 键名」映射
+_EXTRA_ENV_KEYS = {
+    "type_ids": "AC_TYPE_IDS",
+    "update_day_of_month": "AC_UPDATE_DAY_OF_MONTH",
+}
+
+# 「字段/补丁名 → 环境变量键名」，同时含 Settings 字段名与子配置在平台表里的
+# 前缀名（如 sftp_port / model_temperature），差异补丁新增项自动纳入拒绝校验
+_KEY_BY_ATTR = {spec.attr: spec.key for spec in _SETTINGS_FIELDS}
+_KEY_BY_ATTR.update({f"sftp_{spec.attr}": spec.key for spec in _SFTP_FIELDS})
+_KEY_BY_ATTR.update({f"model_{spec.attr}": spec.key for spec in _MODEL_FIELDS})
+_KEY_BY_ATTR.update(_EXTRA_ENV_KEYS)
+
+
+@lru_cache(maxsize=1)
+def contract_fields() -> frozenset:
+    """业务线契约键全集（供 from_env、覆盖拒绝校验与文档自检复用）。"""
+    keys = set(_PROFILE_RESERVED_FIELDS)
+    for name in PROFILE_NAMES:
+        keys.update(get_profile(name).setting_defaults)
+    return frozenset(keys)
+
+
+def reject_contract_overrides(env: Mapping[str, str]) -> None:
+    """契约键出现在 env 中即报配置错，不静默忽略、不串线。"""
+    illegal = sorted(key for attr, key in _KEY_BY_ATTR.items()
+                     if attr in contract_fields() and (env.get(key) or "").strip())
+    if illegal:
+        raise ConfigurationError(
+            "业务线契约键不允许通过环境变量覆盖（请在 "
+            "ai_comment/profiles/<业务线>/__init__.py 的 SETTING_DEFAULTS 中修改，"
+            "或改 config/defaults.py 的平台公共默认）：" + ", ".join(illegal))
 
 
 def _field_defaults(cls) -> dict:

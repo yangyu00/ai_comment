@@ -40,12 +40,10 @@ from .runtime import lock as file_lock
 from .runtime import model_quota
 from .runtime import status as batch_status
 from .runtime.logging_conf import configure_logging
-from .runtime.retention import TMP_MAX_AGE_SECONDS, cleanup
+from .runtime.retention import TMP_MAX_AGE_SECONDS, cleanup, cleanup_many
 from .runtime.scheduler import SequentialTaskScheduler, schedule_at
 
 logger = logging.getLogger(__name__)
-
-TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 
 FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
 
@@ -326,6 +324,10 @@ async def run_scheduled(settings: Settings) -> None:
         minute=settings.update_minute,
         second=settings.update_second,
         day_of_month=settings.update_day_of_month,
+        # 空闲等待期也要刷新状态心跳：日线间隔约 24h、月线约 28 天，
+        # 只靠批次内的 _heartbeat_loop 会让 HEALTHCHECK 在唤起之间误判不健康
+        heartbeat=lambda: batch_status.record_heartbeat(settings),
+        heartbeat_interval=settings.status_heartbeat_seconds,
     )(_cycle)
     await decorated()
 
@@ -366,7 +368,7 @@ async def run_all_scheduled(settings_map: dict[str, Settings]) -> None:
     names = ", ".join(settings_map)
     logger.info("常驻调度启动，同时运行 %d 条业务线：%s", len(settings_map), names)
     for settings in settings_map.values():
-        # 先给每条线一份 idle 基线，HEALTHCHECK 从启动起就有心跳可判定
+        # 先给每条线一份 idle 基线；此后由 schedule_at 的空闲心跳回调持续刷新
         batch_status.record_idle(settings)
     for settings in settings_map.values():
         logger.info("[%s] 每%s %02d:%02d:%02d 唤起，+ %ds 触发",
@@ -401,15 +403,18 @@ async def run(settings_map: dict[str, Settings], args: argparse.Namespace) -> No
     for settings in settings_map.values():
         settings.ensure_directories()
 
-    # 常驻 / --cleanup-only 按各线命名契约全量清理（三条前缀不同，单跑一次会漏清）；
-    # --once 只定位一条业务线，不应顺带按另外两条的契约删除过期产物。
+    # 常驻 / --cleanup-only 按各线命名契约全量清理（三条前缀不同，单跑一次会漏清），
+    # 由 cleanup_many 一次扫描覆盖多套契约，判定与逐线 cleanup 等价；
+    # --once 只定位一条业务线，仍走单线 cleanup，不按另外两条的契约删除过期产物。
     cleanup_targets = (
         [settings_map[args.profile]]
         if args.once and args.profile in settings_map
         else list(settings_map.values())
     )
-    for settings in cleanup_targets:
-        await asyncio.to_thread(cleanup, settings)
+    if len(cleanup_targets) == 1:
+        await asyncio.to_thread(cleanup, cleanup_targets[0])
+    else:
+        await asyncio.to_thread(cleanup_many, cleanup_targets)
 
     if args.cleanup_only:
         return

@@ -107,12 +107,14 @@ class AllScheduledTest(unittest.TestCase):
         self.assertEqual(by_hour, {(19, 55, None), (0, 0, 2), (19, 0, None)})
 
     def test_run_cleanup_only_covers_every_profile(self):
-        """三条命名契约不同，启动前清理必须逐条执行，单跑一次会漏清。"""
+        """三条命名契约不同，启动前一次合并扫描必须覆盖全部业务线。"""
         with tempfile.TemporaryDirectory() as tmp:
             m = _settings_map(Path(tmp))
             seen = []
-            with patch.object(cli, "cleanup", lambda s: seen.append(s.profile)):
+            with patch.object(cli, "cleanup_many", lambda targets: seen.extend(
+                    s.profile for s in targets)):
                 asyncio.run(cli.run(m, cli.parse_args(["--cleanup-only"])))
+            self.assertEqual(len(seen), len(PROFILE_NAMES))
             self.assertEqual(sorted(seen), sorted(PROFILE_NAMES))
 
     def test_run_check_prints_all_profiles(self):

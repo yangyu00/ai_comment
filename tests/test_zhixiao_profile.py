@@ -81,18 +81,19 @@ class ProfileSelectionTest(unittest.TestCase):
         self.assertEqual(suixiao.input_prefix, "F09277")
         self.assertEqual(suixiao.update_day_of_month, 2)
 
-    def test_env_overrides_profile_preset(self):
-        s = Settings.from_env({
-            "AC_PROFILE": "zhixiao",
-            "AC_INPUT_PREFIX": "X",
-            "AC_INPUT_SUFFIX": "dat",
-            "AC_RETRY_TIMES": "7",
-            "AC_UPDATE_HOUR": "9",
-        })
-        self.assertEqual(s.input_prefix, "X")
-        self.assertEqual(s.input_suffix, "dat")
-        self.assertEqual(s.retry_times, 7)
-        self.assertEqual(s.update_hour, 9)
+    def test_contract_keys_cannot_be_overridden(self):
+        """命名/调度/轮询属业务线契约，同名 env 键被拒绝；平台级键仍可覆盖。"""
+        from ai_comment.config.settings import ConfigurationError
+        for key in ("AC_INPUT_PREFIX", "AC_INPUT_SUFFIX", "AC_RETRY_TIMES",
+                    "AC_UPDATE_HOUR"):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigurationError):
+                    Settings.from_env({"AC_PROFILE": "zhixiao", key: "9"})
+        s = Settings.from_env({"AC_PROFILE": "zhixiao", "AC_BATCH_SIZE": "7"})
+        self.assertEqual(s.batch_size, 7)
+        self.assertEqual(s.input_prefix, "F09276")
+        self.assertEqual(s.input_suffix, "AVL")
+        self.assertEqual((s.retry_times, s.update_hour), (120, 19))
 
     def test_transport_config_projects_profile(self):
         cfg = Settings.from_env({"AC_PROFILE": "zhixiao"}).transport_config(TRIGGER)

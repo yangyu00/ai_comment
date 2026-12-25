@@ -16,12 +16,17 @@ ai_comment 容器运行说明
   模型请求，AC_SFTP_PORT 是出站 SFTP 端口。因此「主要路由」在本项目等价于
   --check / --once / --cleanup-only / unittest 等 CLI 路径与文件流水线。
   工作目录 /app（与仓库 Dockerfile 的 WORKDIR 一致）；
-  Settings.PROJECT_ROOT 由 AC_PROJECT_ROOT 显式指定，否则 = Path.cwd()；
-  .env、inbox/、output/ 都按它解析。容器挂卷模式无需设置，安装到 site-packages
-  后从别处启动必须显式指定。
+  config/settings.py 的模块级 PROJECT_ROOT 由 AC_PROJECT_ROOT 显式指定，否则 =
+  Path.cwd()；.env、inbox/、output/ 都按它解析。该常量在模块导入时求值，早于
+  apply_env_file()，故 AC_PROJECT_ROOT 只能来自进程环境变量，写在 .env 里不生效。
+  容器挂卷模式无需设置，安装到 site-packages 后从别处启动必须在进程环境显式指定。
   HEALTHCHECK = PID 1 仍为 ai_comment + 每条业务线 .batch.<线>.status 心跳未陈旧
-  （python3 -m ai_comment.runtime.healthcheck）；状态文件由 runtime/status.py 写入，
-  含 last_result / consecutive_failures / last_error，供编排层按业务线告警。
+  （python3 -m ai_comment.runtime.healthcheck）；状态目录与写入侧同源（resolve_profiles
+  + 各线 Settings.local_output_dir，只解析 .env 与进程环境里的路径类键，不载入凭据），
+  显式传 root 时按 <root>/output 判定。状态文件由 runtime/status.py 写入，含
+  last_result / consecutive_failures / last_error，供编排层按业务线告警；等待唤起期间
+  由 schedule_at 的空闲心跳回调按 AC_STATUS_HEARTBEAT_SECONDS 持续刷新，批次期由
+  cli._heartbeat_loop 刷新，心跳不会在两次唤起之间陈旧。
   默认不因单线失败让整体 unhealthy（避免重启打断其它业务线），可由
   AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD 开启（由 run.sh 注入 -e）。不探外部依赖可达性；
   ./run.sh check 是离线配置自检（不连外部服务）；不存在聚合型健康端点。
@@ -54,9 +59,13 @@ ai_comment 容器运行说明
     AC_UPLOAD_RETRY_TIMES=3 / AC_UPLOAD_INTERVAL_SECONDS=60、AC_MODEL_CONCURRENCY=12、
     AC_CATCH_UP_ON_START=true、AC_RETENTION_DAYS=30、AC_MAX_EMPTY_COMMENT_RATIO=0.2、
     AC_STATUS_HEARTBEAT_SECONDS=60 / AC_STATUS_STALE_SECONDS=300 /
-    AC_CANCEL_GRACE_SECONDS=5，AC_PROJECT_ROOT（容器挂卷模式不用设，从别处启动时必填），
-  其余 AC_* 见包体 .env.full.example 与 README 第 4 节。
-  优先级：进程环境变量 > .env > 业务线差异补丁 > 平台公共默认（config/defaults.py 单源）。
+    AC_CANCEL_GRACE_SECONDS=5，AC_PROJECT_ROOT（仅进程环境变量生效；容器挂卷模式不用设，
+    从别处启动时必填），
+  其余见包体 .env.full.example 与 README 第 4 节。命名/调度/身份标识/远端目录/轮询等
+  [契约] 键由 profiles/<业务线>/__init__.py 的 SETTING_DEFAULTS 定死，不允许同名覆盖，
+  写进 .env 或进程环境会报配置错（退出码 2）；只有平台级键能按需覆盖。
+  优先级：平台级键 = 进程环境变量 > .env > 平台公共默认（config/defaults.py 单源）；
+          业务线契约键 = 差异补丁 > 平台公共默认，不参与环境变量覆盖。
   TZ 由 run.sh 的 -e TZ=Asia/Shanghai 注入（可用 TZ 环境变量覆盖），不是 AC_* 键。
 
 3. 用 run.sh 启动
@@ -111,6 +120,10 @@ ai_comment 容器运行说明
     状态非 running 时归档日志、打印启动日志、非 0 退出则保留容器现场。
   * 长驻模式 schedule/all + 后台：--restart unless-stopped（RESTART_POLICY 覆盖）
     与 --log-opt max-size=10m --log-opt max-file=3（DOCKER_LOG_LIMIT=0 可关）。
+  * 保留期清理：启动前 / ./run.sh cleanup 由 runtime/retention.py::cleanup_many 按目录
+    分组一次扫描覆盖三条业务线命名契约（判定与逐线 cleanup 等价，目录不再读三遍，
+    结果日志收敛为一行）；常驻每批次收尾仍用 cleanup(tmp_scope="profile") 按线隔离，
+    --once 只按目标业务线单线清理，不碰另外两条的过期产物。
 
   运行时公共段（五件套：变量 → DOCKER_ARGS 落位 → 启动回显 → 目的与冲突 → 文档与验证）：
   (1) 非 root：HOST_UID="$(id -u)"、HOST_GID="$(id -g)" → --user "${HOST_UID}:${HOST_GID}"
@@ -184,14 +197,15 @@ ai_comment 容器运行说明
     ./run.sh check                       # 三条启用业务线各打印一行「配置自检通过」
     ./run.sh cli --check --profile suixiao
     ./run.sh exec python3 -c 'import aiohttp,paramiko;print("deps ok")'
-    ./run.sh test                        # 离线回归（挂卷口径下应为 243 项 OK）
+    ./run.sh test                        # 离线回归（挂卷口径下应全部 OK）
     ./run.sh logs / less output/run.log  # 秒退排查
     docker inspect -f '{{.State.Health.Status}} {{.State.Status}}' ai_comment
   外部依赖（SFTP 主机、OpenAI 兼容模型服务）不可达时，--once 全链路业务接口无法
   实测；--check 与 unittest 不连外部服务，是离线启动验证口径。
   STARTUP_CHECK_SECONDS 自检 + RestartCount 崩溃循环告警由 run.sh 完成，
   HEALTHCHECK 由 daemon 每 60s 检查 PID 1 命令行与各线状态心跳（不探 SFTP / 模型
-  可达性；批次结果看 output/.batch.<线>.status 的 last_result / consecutive_failures）。
+  可达性；状态目录与各线 Settings.local_output_dir 同源，随 AC_LOCAL_OUTPUT_DIR 走；
+  批次结果看 output/.batch.<线>.status 的 last_result / consecutive_failures）。
   常驻批次失败不退出进程，退出码 3 与 RestartCount 不适用于这条链路；编排层应
   按状态文件的 last_failure_at / consecutive_failures 与心跳陈旧判告警。
 
@@ -252,8 +266,13 @@ ai_comment 容器运行说明
         查看当前判定。默认不因单线失败置整体 unhealthy，避免重启打断其它业务线；
         需要整体降级可设 AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD。
   Q: 从别处启动 / 装到 site-packages 后产物跑哪去了？
-     A: 项目根默认取启动时 cwd；显式设 AC_PROJECT_ROOT 指向项目根即可。
+     A: 项目根默认取启动时 cwd；在进程环境变量中显式设 AC_PROJECT_ROOT 指向项目根
+        即可（模块导入时求值，写在 .env 里不生效）。
         容器挂卷模式由 -w /app 与 -v <项目根>:/app 保证，无需设置。
+  Q: 想给某条业务线单独改前缀/调度时刻，加个同名键为什么启动失败？
+     A: 命名/调度类键属业务线契约，三条线共用一份 env，允许覆盖会串线；
+        请改 ai_comment/profiles/<业务线>/__init__.py 的 SETTING_DEFAULTS，
+        平台级键（凭据、并发、保留期等）仍可用同名键覆盖。
   Q: output/ 权限错误？
      A: 确认宿主机项目目录属主是 $(id -u):$(id -g)；--user 与之一致即可，
         不要把日志归档路径指到挂载卷外。

@@ -29,6 +29,8 @@ ENV PYTHONUNBUFFERED=1 \
 # 仓库内无 HTTP server / 无监听端口 / 无路由：AC_SFTP_PORT 与
 # AC_MODEL_BASE_URL 中的端口都是出站对端端口，故不写 EXPOSE，也不做 -p 映射。
 # 健康检查 = PID 1 仍为 ai_comment + 每条业务线 .batch.<线>.status 心跳未陈旧；
+# 状态目录与各线 Settings.local_output_dir 同源（随 AC_LOCAL_OUTPUT_DIR 走），
+# 等待唤起期间由 schedule_at 的空闲心跳回调持续刷新；
 # 批次失败与连续失败次数写在同一状态文件里，由编排层按业务线告警（默认不因
 # 单线失败让整体 unhealthy，避免重启打断其它正常业务线）。
 # 状态模块与 healthcheck 模块本身都来自挂卷。exec 形式，不依赖镜像内 shell。

@@ -117,7 +117,7 @@ class SingleSourceTest(unittest.TestCase):
                 self.assertTrue(line.lstrip().startswith("#"), line)
         listed = set(re.findall(r"\b(AC_[A-Z_]+)=", full))
         # 与源码实际读取的键全集对齐（含 TYPE_IDS / DAY_OF_MONTH / 两个本地目录
-        # 这四个不走 _EnvSpec 声明表、由 from_env 特殊解析的键）
+        # 这四个不走 _EnvSpec 声明表、由 from_env 单独处理的键）
         source = Path(sm.__file__).read_text(encoding="utf-8")
         declared = set(re.findall(r"\b(AC_[A-Z_]+)\b", source))
         self.assertEqual(listed, declared)

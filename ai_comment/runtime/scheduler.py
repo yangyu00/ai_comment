@@ -64,9 +64,39 @@ class SequentialTaskScheduler:
         logger.info("批次 %s 执行完成：成功 %d", trigger_date, len(batch.tasks))
 
 
+async def _wait_with_heartbeat(next_run: datetime, heartbeat: Callable,
+                               interval: float) -> None:
+    """等待期间按墙上钟分片复核，并周期性回调心跳。
+
+    常驻的空闲期远长于批次心跳陈旧阈值（日线约 24h、月线约 28 天），
+    若只在批次进行中刷心跳，HEALTHCHECK 会在两次唤起之间长期误判不健康。
+    回调由 cli 注入 ``runtime/status.py`` 的批次状态心跳；刷新失败只记 warning，
+    不改变调度结果。每次循环按 ``datetime.now()`` 重算剩余，天然覆盖时钟跳变 / 唤醒过早。
+    """
+    while True:
+        remaining = (next_run - datetime.now()).total_seconds()
+        if remaining <= 0:
+            return
+        step = min(remaining, interval)
+        await asyncio.sleep(step)
+        try:
+            await asyncio.to_thread(heartbeat)
+        except Exception as exc:
+            logger.warning("调度空闲心跳刷新失败（不影响调度）: %s", exc)
+        if step < remaining:
+            logger.warning("时钟跳变或唤醒过早，继续等待至 %s",
+                           next_run.strftime("%Y-%m-%d %H:%M:%S"))
+
+
 def schedule_at(hour: int, minute: int = 0, second: int = 0,
-                day_of_month: Optional[int] = None):
-    """异步定时任务装饰器：每天或每月特定日唤起，异常上抛不吞没。"""
+                day_of_month: Optional[int] = None,
+                heartbeat: Callable | None = None,
+                heartbeat_interval: float = 0):
+    """异步定时任务装饰器：每天或每月特定日唤起，异常上抛不吞没。
+
+    ``heartbeat`` / ``heartbeat_interval`` 只作用于等待唤起期间；批次执行期间的心跳
+    由 cli 的 ``_heartbeat_loop`` 负责。不传时保持原有的单次等待 + 唤醒复核路径。
+    """
 
     def decorator(func: Callable):
         if not inspect.iscoroutinefunction(func):
@@ -98,18 +128,21 @@ def schedule_at(hour: int, minute: int = 0, second: int = 0,
 
                 wait_seconds = (next_run - now).total_seconds()
                 if wait_seconds > 0:
-                    await asyncio.sleep(wait_seconds)
-                    # asyncio.sleep 基于单调钟，而 next_run 基于 datetime.now() 的
-                    # 墙上钟。宿主机休眠 / NTP 跳变 / VM 挂起会让两者背离（月度线
-                    # 一次可睡 28 天），唤醒后必须复核真的到达了调度时刻。
-                    while True:
-                        remaining = (next_run - datetime.now()).total_seconds()
-                        if remaining <= 0:
-                            break
-                        logger.warning("时钟跳变或唤醒过早，继续等待 %.0f 秒至 %s",
-                                       remaining,
-                                       next_run.strftime("%Y-%m-%d %H:%M:%S"))
-                        await asyncio.sleep(remaining)
+                    if heartbeat is not None and heartbeat_interval > 0:
+                        await _wait_with_heartbeat(next_run, heartbeat, heartbeat_interval)
+                    else:
+                        await asyncio.sleep(wait_seconds)
+                        # asyncio.sleep 基于单调钟，而 next_run 基于 datetime.now() 的
+                        # 墙上钟。宿主机休眠 / NTP 跳变 / VM 挂起会让两者背离（月度线
+                        # 一次可睡 28 天），唤醒后必须复核真的到达了调度时刻。
+                        while True:
+                            remaining = (next_run - datetime.now()).total_seconds()
+                            if remaining <= 0:
+                                break
+                            logger.warning("时钟跳变或唤醒过早，继续等待 %.0f 秒至 %s",
+                                           remaining,
+                                           next_run.strftime("%Y-%m-%d %H:%M:%S"))
+                            await asyncio.sleep(remaining)
 
                 late_seconds = (datetime.now() - next_run).total_seconds()
                 if late_seconds > 60:

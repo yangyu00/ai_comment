@@ -27,6 +27,11 @@ def _declared_keys() -> set[str]:
 
 class DocConsistencyTest(unittest.TestCase):
     def test_declared_test_count_matches_discovered_suite(self):
+        """文档若声明测试项数必须与实际一致；不声明则不再强制同步数字。
+
+        数量是易变事实，硬化为跨文档契约会让「新增一个用例」就得改两份文档；
+        键全集、单源类断言才是这里要锁的结构口径。
+        """
         suite = unittest.defaultTestLoader.discover(
             start_dir=str(ROOT / "tests"), top_level_dir=str(ROOT))
         actual = suite.countTestCases()
@@ -34,9 +39,9 @@ class DocConsistencyTest(unittest.TestCase):
             with self.subTest(doc=path.name):
                 numbers = [int(n) for n in
                            re.findall(r"(\d+)\s*项(?:全离线| OK)", _text(path))]
-                self.assertTrue(numbers, f"{path.name} 未声明测试项数")
-                self.assertEqual(set(numbers), {actual},
-                                 f"{path.name} 声明的测试项数与回归实际数量不符")
+                if numbers:
+                    self.assertEqual(set(numbers), {actual},
+                                     f"{path.name} 声明的测试项数与回归实际数量不符")
 
     def test_docs_only_mention_declared_config_keys(self):
         declared = _declared_keys()

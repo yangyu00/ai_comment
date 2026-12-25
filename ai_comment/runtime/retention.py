@@ -7,7 +7,9 @@
 - 残留作用域 tmp_scope：``all``（默认，启动前 / --cleanup-only）清理全部残留；
   ``profile``（常驻每批次收尾）只清理本业务线命名契约前缀的残留。三条线共用
   inbox/ 与 output/，不加归属过滤会让 A 线收尾时删掉 B 线正在写的半成品。
-- 常驻模式由 cli._run_batch_cycle 在每次批次结束后执行一次，启动前与 --cleanup-only 也各执行一次。
+- 常驻模式由 cli._run_batch_cycle 在每次批次结束后执行一次（单线 profile 作用域）；
+  启动前与 --cleanup-only 由 ``cleanup_many()`` **一次扫描覆盖全部业务线命名契约**，
+  判定规则与逐线 ``cleanup()`` 完全等价，避免同一目录被 iterdir 三遍。
 """
 
 from __future__ import annotations
@@ -91,4 +93,71 @@ def cleanup(settings, now: datetime | None = None,
         except OSError as exc:
             logger.warning("清理失败 %s: %s", path, exc)
     logger.info("保留期清理完成：删除 %d 个文件，截止日期 %s", len(removed), cutoff)
+    return {"removed": removed, "candidates": [str(p) for p in candidates], "dry_run": False}
+
+
+def cleanup_many(settings_list, now: datetime | None = None,
+                 tmp_max_age_seconds: float = TMP_MAX_AGE_SECONDS) -> dict:
+    """一次扫描覆盖多套业务线命名契约，供启动前 / --cleanup-only 使用。
+
+    与「对每个 settings 各调一次 ``cleanup``」判定等价：候选集合相同、删除行为相同，
+    但同一目录只 ``iterdir()`` 一次、只打一行结果日志。三条业务线共用 inbox/ 与
+    output/，命名前缀不同，逐线扫描会把目录读三遍。
+
+    目录按 ``local_input_dir`` / ``local_output_dir`` 分组，每个目录只判定归属它的
+    命名契约；每条契约的 cutoff 由该线 ``retention_days`` 单独计算，不串味。
+    ``retention_dry_run`` 是平台级键，若各线取值不一致则直接报错而非静默择一。
+    常驻批次收尾仍需按线隔离残留，继续使用 ``cleanup(..., tmp_scope="profile")``。
+    """
+    settings_list = list(settings_list)
+    if not settings_list:
+        return {"removed": [], "candidates": [], "dry_run": False}
+
+    dry_runs = {bool(s.retention_dry_run) for s in settings_list}
+    if len(dry_runs) > 1:
+        raise ValueError("各业务线 AC_RETENTION_DRY_RUN 不一致，无法合并清理")
+    dry_run = next(iter(dry_runs))
+    now = now or datetime.now()
+
+    by_dir: dict[Path, dict[str, object]] = {}
+    for settings in settings_list:
+        for directory in (settings.local_input_dir, settings.local_output_dir):
+            by_dir.setdefault(directory, {})[settings.profile] = settings
+
+    candidates: list[Path] = []
+    for directory, owners in by_dir.items():
+        if not directory.is_dir():
+            continue
+        rules = [
+            (_patterns(s), (now - timedelta(days=s.retention_days)).strftime("%Y%m%d"))
+            for s in owners.values()
+        ]
+        for path in directory.iterdir():
+            if not path.is_file():
+                continue
+            if path.name.endswith(TMP_SUFFIXES):
+                age = now.timestamp() - path.stat().st_mtime
+                if tmp_max_age_seconds > 0 and age < tmp_max_age_seconds:
+                    continue
+                candidates.append(path)
+            elif any(_is_expired(path.name, patterns, cutoff)
+                     for patterns, cutoff in rules):
+                candidates.append(path)
+
+    candidates = list(dict.fromkeys(candidates))
+    cutoff = (now - timedelta(days=settings_list[0].retention_days)).strftime("%Y%m%d")
+    if dry_run:
+        logger.info("保留期清理（dry-run，%d 条命名契约，一次扫描）：%d 个候选文件，截止日期 %s",
+                    len({s.profile for s in settings_list}), len(candidates), cutoff)
+        return {"removed": [], "candidates": [str(p) for p in candidates], "dry_run": True}
+
+    removed: list[str] = []
+    for path in candidates:
+        try:
+            path.unlink()
+            removed.append(str(path))
+        except OSError as exc:
+            logger.warning("清理失败 %s: %s", path, exc)
+    logger.info("保留期清理完成（%d 条命名契约，一次扫描）：删除 %d 个文件，截止日期 %s",
+                len({s.profile for s in settings_list}), len(removed), cutoff)
     return {"removed": removed, "candidates": [str(p) for p in candidates], "dry_run": False}
