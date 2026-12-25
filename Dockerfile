@@ -15,11 +15,10 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
 
-# ---- 源码层已从镜像移除 ----
-# 运行时恒以 -v <项目根>:/app 挂卷提供源码、.env、inbox/、output/；镜像只提供
-# Python 运行时与依赖，不再内置一份永不执行、无人校验的源码副本。没有挂卷时
-# CMD 会明确失败，而不是静默跑镜像里的旧代码。
-# （.dockerignore 仍保留，供本地按需 build 其它派生镜像时裁剪上下文。）
+# ---- 源码与运行期目录 ----
+# 运行时以 -v <项目根>:/app 挂卷提供源码、.env、inbox/、output/；镜像只提供
+# Python 运行时与依赖。没有挂卷时 CMD 会明确失败。
+# （.dockerignore 供本地按需 build 其它派生镜像时裁剪上下文。）
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

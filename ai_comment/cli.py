@@ -50,7 +50,6 @@ TASK_NAMES = ("sftp_get", "ai_comment", "sftp_put")
 FINISH_MARGIN_SECONDS = 300  # 批次结束余量，保证不侵占下一次唤起
 
 # 单次 SFTP 尝试的 IO 上界（秒），由 clients/sftp_client.py 的固定超时常量派生。
-# 计入超期预算，避免只算轮询间隔、把 IO 耗时漏在预算之外。
 SFTP_ATTEMPT_IO_OVERHEAD = (CONNECT_TIMEOUT + BANNER_TIMEOUT
                             + AUTH_TIMEOUT + CHANNEL_TIMEOUT)
 
@@ -77,7 +76,7 @@ CATCH_UP_MAX_LATE_SECONDS = 3 * 24 * 3600
 
 # 进程内「已尝试过启动补跑」的业务线集合。监督循环重启本线时不会再补跑一次，
 # 避免「补跑失败 → 退避重启 → 立即再补跑」在 3 天窗口里反复占用整月批次预算。
-# 只存在于内存，不引入 last_run 状态机；进程重启（容器重建）仍可正常补跑。
+# 只存在于内存；进程重启（容器重建）仍可正常补跑。
 _CATCH_UP_ATTEMPTED: set[str] = set()
 
 # 进程内批次互斥按业务线隔离：三条业务线可并行，同一业务线不重叠
@@ -85,8 +84,7 @@ _SCHEDULE_LOCKS: dict[str, asyncio.Lock] = {}
 
 # 模型并发总闸：由 run() 在事件循环内显式创建，经 ContextVar 下发到每个批次的
 # transport_config（与 CANCEL_EVENT / FETCH_DEADLINE 同一注入口径）。承载的是
-# runtime/model_quota 的跨进程配额，常驻容器与补跑容器共享同一组 token 文件；
-# 变量名保留 _MODEL_SEMAPHORE 以兼容既有的注入口径。
+# runtime/model_quota 的跨进程配额，常驻容器与补跑容器共享同一组 token 文件。
 _MODEL_SEMAPHORE: ContextVar = ContextVar("ai_comment_global_model_semaphore", default=None)
 
 

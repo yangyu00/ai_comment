@@ -85,7 +85,6 @@ class ModelClient:
 
 
 def make_model_api(config: dict) -> ModelClient:
-    """由运行时配置构造批次级模型客户端。"""
     return ModelClient(config)
 
 

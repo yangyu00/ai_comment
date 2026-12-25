@@ -4,7 +4,7 @@
 
 **一次启动即同时运行三条业务线**：`frontline` / `suixiao` / `zhixiao` 各自按自己的调度时刻独立唤起，不是指定一条启动。以 frontline 为例，一句话链路是 SFTP 当天唯一 `F09219` 文件 → 逐条大模型生成三段式评语 → `WA0285` 明细并立即回传；其触发时间由该业务线预设的 `AC_UPDATE_HOUR:AC_UPDATE_MINUTE` + `AC_DELAY_SECOND` 决定（19:55 唤起、20:00 触发），另两条分别是每月 2 日 00:00 与每日 19:00。
 
-> 架构与数据契约看本文；部署、容器运行与排障看 `how_to_run.txt`，两者不重复叙述。
+> 架构与数据契约看本文；部署、容器运行与排障看 `how_to_run.txt`。
 
 ---
 
@@ -12,14 +12,14 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 分层 | 平台层 `config / contract / pipeline / prompts / runtime / clients` 六层 + `profiles/` 三条业务线；依赖单向，无 `sys.path` hack |
+| 分层 | 平台层 `config / contract / pipeline / prompts / runtime / clients` 六层 + `profiles/` 三条业务线；依赖单向 |
 | 业务线 | `profiles/frontline`、`profiles/suixiao`、`profiles/zhixiao` 目录平级，各自持有提示词、契约与差异补丁，共用全部平台能力；常驻启动后三条并行调度并各自异常隔离 |
 | 配置 | dataclass 字段默认值直接引用 `config/defaults.py` 的 `PLATFORM_SETTING_DEFAULTS` 单源；业务差异由各业务线 `SETTING_DEFAULTS` 补丁给出；声明表只写键名与类型；无全局单例，实例由 `cli` 显式下传 |
 | 项目根 | `AC_PROJECT_ROOT` 显式指定优先，否则为模块导入时工作目录（`Path.cwd()`）；容器 `-w /app`，裸机在项目根运行 |
 | 依赖 | `requirements.txt` 为唯一事实源，带主版本上界，运行时仅 aiohttp / paramiko，TSV 读取用标准库 csv；`pyproject.toml` 动态读取依赖与版本；镜像只装依赖，源码由 `-v <项目根>:/app` 挂卷提供 |
 | 数据契约 | 平台 `contract/` 只管空值口径、宽松评语解析与单段纯文本评语输出基类；列数、渲染与输出行分别由各业务线 `profiles/<name>/` 持有 |
-| 提示词 | 平台 `prompts/` 只留 `PromptPackage` / `PromptRegistry` 抽象；frontline 的 ai01/ai02 等具体文案与阈值下沉到业务线目录，无按路径动态导入 |
-| 评级口径 | `RatingRules` 的**三张**阈值表同时驱动评级代码、系统提示词的服务/销售/转型规则与示例措辞，无冻结的第二套口径 |
+| 提示词 | 平台 `prompts/` 只留 `PromptPackage` / `PromptRegistry` 抽象；frontline 的 ai01/ai02 等具体文案与阈值下沉到业务线目录 |
+| 评级口径 | `RatingRules` 的**三张**阈值表同时驱动评级代码、系统提示词的服务/销售/转型规则与示例措辞 |
 | 原子性 | 输入 / 输出均用带 PID 的 `.part` 原子写，远端回传也用 `.part` + rename；并发实例不互覆盖，异常均清理半成品 |
 | 客户端 | `clients/` 集中外部 IO；paramiko 连接/信道带超时且异常分型（认证/参数/信道类快速失败，DNS 抖动、超时、拒连、文件未就绪可重试），aiohttp 整批次复用会话，按 `AC_MODEL_CONCURRENCY` 配额与 `output/` 下 token 文件的跨进程总闸限流（常驻与补跑容器共享） |
 | 调度 | `runtime/scheduler.py` 顺序调度；`cli.run_all_scheduled` 用 `asyncio.gather` 并行常驻全部启用业务线，每线由 `_supervise_profile` 单独监督，异常只重启该线；锁按业务线隔离 |
@@ -54,8 +54,8 @@
 | 3 | `pipeline/upload.py::sftp_put` | 校验结果文件存在且非空后原子回传；失败即抛 `SftpUploadError` |
 
 常驻模式下 `schedule_at` 每天在调度时刻唤起批次创建，批次 `trigger_time` = 当天调度时刻 + `AC_DELAY_SECOND`；到达触发时间前的等待由 `sftp_get` 内部完成。所有同步 IO（paramiko、保留期清理）都走 `asyncio.to_thread`，不阻塞事件循环。
-远端输入文件 `F09219{YYYYMMDD}000000.csv` 由上游生成并放到 `AC_REMOTE_INPUT_DIR`，其获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值。`sftp_get` 在 `AC_RETRY_TIMES` 次轮询耗尽后抛 `SftpFetchError`，批次转 `BatchFailedError` 并以退出码 3 结束。属外部依赖。
-`suixiao` / `zhixiao` 的输入 `F09277{YYYYMM}01000000.AVL` / `F09276{YYYYMMDD}000000.AVL` 由上游放到各自 `AC_REMOTE_INPUT_DIR`，获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值；轮询耗尽同样抛 `SftpFetchError`，批次转 `BatchFailedError` 并以退出码 3 结束。属外部依赖。
+远端输入文件 `F09219{YYYYMMDD}000000.csv` 由上游生成并放到 `AC_REMOTE_INPUT_DIR`，其获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值。`sftp_get` 在 `AC_RETRY_TIMES` 次轮询耗尽后抛 `SftpFetchError`，批次转 `BatchFailedError`；常驻模式由 `_supervise_profile` 记录失败并只重启该业务线、不退出进程，`--once` 补跑以退出码 3 结束。属外部依赖。
+`suixiao` / `zhixiao` 的输入 `F09277{YYYYMM}01000000.AVL` / `F09276{YYYYMMDD}000000.AVL` 由上游放到各自 `AC_REMOTE_INPUT_DIR`，获取渠道 / 责任人占位为 `<上游数据提供方>`；仓库只提供 `io_samples/` 对照样例，不提供生产取值；轮询耗尽同样抛 `SftpFetchError`，批次转 `BatchFailedError`；常驻模式由 `_supervise_profile` 记录失败并只重启该业务线、不退出进程，`--once` 补跑以退出码 3 结束。属外部依赖。
 
 ---
 
@@ -98,7 +98,7 @@
 
 启动顺序固定为 `configure_logging → apply_env_file → resolve_profiles → 逐业务线 Settings.from_env(profile=...) → validate`。进程环境变量优先于 `.env`；`.env` 只在启动时读一次，读取异常归退出码 2；日志只打印键名不打印值。`Settings` 实例由 `cli` 显式传给 `run()`，再由 `transport_config()` 投影成任务字典，任务侧不读环境变量、不读全局单例。
 
-**默认值分层、各自单源**：`config/defaults.py::PLATFORM_SETTING_DEFAULTS` 是平台公共默认的唯一事实源（更新时刻秒、延时、批次大小、主后缀、轮询间隔/次数、回传重试、模型并发、保留期、子配置参数等三线一致的项）；三个配置 dataclass 的字段默认值直接引用该表，`_SETTINGS_DEFAULTS` 等仍由 `dataclasses.fields()` 派生，不再重复写默认值。业务差异由各业务线 `SETTING_DEFAULTS` **差异补丁**给出（只写与平台公共默认不同的项，不整表复制）。`from_env()` 按「平台公共默认 → 业务差异补丁 → 同名 `AC_*`」合并，`_SETTINGS_FIELDS` 等声明表只声明 `AC_*` 键名与类型。`Settings.default()` 走 `cls.from_env({})` 即生产同一构造路径；`Settings()` 只代表未经业务线差异补丁的裸实例（如 `input_prefix` 为空），二者不同，由 `tests/test_settings.py` / `test_config_sources.py` 分别断言。
+**默认值分层、各自单源**：`config/defaults.py::PLATFORM_SETTING_DEFAULTS` 是平台公共默认的唯一事实源（更新时刻秒、延时、批次大小、主后缀、轮询间隔/次数、回传重试、模型并发、保留期、子配置参数等三线一致的项）；三个配置 dataclass 的字段默认值直接引用该表，`_SETTINGS_DEFAULTS` 等仍由 `dataclasses.fields()` 派生。业务差异由各业务线 `SETTING_DEFAULTS` **差异补丁**给出（只写与平台公共默认不同的项，不整表复制）。`from_env()` 按「平台公共默认 → 业务差异补丁 → 同名 `AC_*`」合并，`_SETTINGS_FIELDS` 等声明表只声明 `AC_*` 键名与类型。`Settings.default()` 走 `cls.from_env({})` 即生产同一构造路径；`Settings()` 只代表未经业务线差异补丁的裸实例（如 `input_prefix` 为空），二者不同，由 `tests/test_settings.py` / `test_config_sources.py` 分别断言。
 
 **配置模板也是单源**：`.env.example` 是唯一部署模板，三条业务线共用，只含 `AC_PROFILES` 启用集合、6 项凭据与 `AC_SFTP_PORT`；默认（不设或留空）启用全部注册业务线，仅在维护期临时停用某条时改它。`.env.full.example` 是全部可覆盖键的参考清单，业务线专属值一律注释化，避免整体启用时遮蔽预设。`AC_PROFILE`（单数）只用于单实例构造定位，不作为启动开关。
 
@@ -163,7 +163,7 @@ SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sft
 
 各业务线还在 `profiles/<name>/__init__.py::build_profile()` 声明 `input_column_count`（20 / 4 / 3，由本线列常量派生），由 `pipeline/generate.py` 读取层统一校验，三条线对上游列数漂移的口径一致；zx01 提示词准则使用真实 AVL 取值（高产能人员 / 低产能人员 / 强外拓型等）。
 
-三条业务线共用一份 `.env.example`，**启动即全部运作**，不存在「切换业务线」这一步：业务差异全部由各自的差异补丁单源提供，因此也不存在「frontline 模板里的显式值遮蔽其它业务线预设」的问题。`AC_PROFILES` 只表达"启用哪些"，维护期可临时停用一条；需要覆盖某项预设时按需加同名 `AC_*` 键，全量键清单见 `.env.full.example` 与本节表格。`resolve_profiles()` 拒绝未知业务线名，CLI 返回退出码 2；`--check` 默认打印全部启用业务线的摘要，带 `--profile` 时只打印指定一条。
+三条业务线共用一份 `.env.example`，**启动即全部运作**，不存在「切换业务线」这一步：业务差异全部由各自的差异补丁单源提供。`AC_PROFILES` 只表达"启用哪些"，维护期可临时停用一条；需要覆盖某项预设时按需加同名 `AC_*` 键，全量键清单见 `.env.full.example` 与本节表格。`resolve_profiles()` 拒绝未知业务线名，CLI 返回退出码 2；`--check` 默认打印全部启用业务线的摘要，带 `--profile` 时只打印指定一条。
 
 ---
 
@@ -201,7 +201,7 @@ python -m unittest discover -s tests -v  # 全离线回归
 DETACH=0 ./run.sh schedule        # 前台实时日志
 ```
 
-镜像只含 Python 运行时与依赖层（不再 `COPY . /app`），`CMD` 为 `python3 -m ai_comment`；`run.sh` 以 `-v <项目根>:/app` 挂卷提供全部源码、`.env` 与运行期目录并指定命令，改代码无需重建镜像，无挂卷时启动会明确失败。常驻调度用固定容器名，后台不加 `--rm`（秒退留证）、启动自检、日志归档与轮转、`--restart unless-stopped`；`once` / `cleanup` / `test` / `shell` 使用独立容器名，**常驻调度无需停服**即可补跑，二者互斥由应用内 `fcntl` 文件锁保证（锁被占用时补跑以退出码 3 明确失败，不会静默跳过）。构建与排障细节见 `how_to_run.txt`。
+镜像只含 Python 运行时与依赖层，`CMD` 为 `python3 -m ai_comment`；`run.sh` 以 `-v <项目根>:/app` 挂卷提供全部源码、`.env` 与运行期目录并指定命令，改代码无需重建镜像，无挂卷时启动会明确失败。常驻调度用固定容器名，后台不加 `--rm`（秒退留证）、启动自检、日志归档与轮转、`--restart unless-stopped`；`once` / `cleanup` / `test` / `shell` 使用独立容器名，**常驻调度无需停服**即可补跑，二者互斥由应用内 `fcntl` 文件锁保证（锁被占用时补跑以退出码 3 明确失败，不会静默跳过）。构建与排障细节见 `how_to_run.txt`。
 
 ---
 

@@ -1,9 +1,9 @@
 """平台级公共默认：三条业务线一致的项只在此定义一次。
 
 ``config/settings.py`` 的三个 dataclass 直接引用本表作为字段默认值，
-``_SETTINGS_DEFAULTS`` / ``_MODEL_DEFAULTS`` / ``_SFTP_DEFAULTS`` 仍由
-``dataclasses.fields()`` 派生，但不再重复写任何默认值；业务线的
-``SETTING_DEFAULTS`` 只写与本表不同的项（差异补丁），不整表复制。
+``_SETTINGS_DEFAULTS`` / ``_MODEL_DEFAULTS`` / ``_SFTP_DEFAULTS`` 由
+``dataclasses.fields()`` 派生；业务线的 ``SETTING_DEFAULTS`` 只写与本表
+不同的项（差异补丁）。
 """
 
 from __future__ import annotations

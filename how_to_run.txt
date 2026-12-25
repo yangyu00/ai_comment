@@ -27,9 +27,9 @@ ai_comment 容器运行说明
   ./run.sh check 是离线配置自检（不连外部服务）；不存在聚合型健康端点。
 
   源码层与挂卷口径：
-    * 镜像不含源码层（Dockerfile 不再 COPY . /app），只提供 Python 运行时与依赖；
+    * 镜像不含源码层，只提供 Python 运行时与依赖；
       -v <项目根>:/app 是源码、.env、inbox/、output/ 与状态/配额文件的唯一来源。
-      无挂卷启动会明确失败，不会静默跑镜像里的旧代码；改代码无需重建镜像。
+      无挂卷启动会明确失败；改代码无需重建镜像。
 
 1. 前置条件
 ------------
@@ -116,7 +116,7 @@ ai_comment 容器运行说明
   (1) 非 root：HOST_UID="$(id -u)"、HOST_GID="$(id -g)" → --user "${HOST_UID}:${HOST_GID}"
       → 回显「用户 : …（非 root，与当前终端一致）」。目的：避免挂载卷内 inbox/output
       产物目录出现 root 属主。冲突：镜像 config.User=0:0 会被运行时覆盖，属运行时参数，
-      目录属主须与当前终端一致。验证见第 8 节 Q&A。
+      目录属主须与当前终端一致。
   (2) seccomp：SECCOMP_OPT（默认 unconfined，--seccomp 覆盖）→
       --security-opt seccomp=<值>（SECCOMP_OPT=0 时不落位）→ 回显实际生效值。
       目的：放开系统调用过滤以适配本机内核/挂卷场景；冲突：隔离强度低于 daemon
@@ -131,8 +131,7 @@ ai_comment 容器运行说明
       「时区 : -e TZ=…」。目的：文件名日期与调度时刻按进程本地时间计算，容器与裸机
       保持一致；冲突：与 .env 里的 AC_* 键无关，不写进镜像 config 的凭据部分。
   (5) 落位生效范围：以上全部在 DOCKER_ARGS 公共段，后台、前台、一次性任务全部生效；
-      启动回显逐项打印实际值，便于与 fake docker 捕获的 docker run 参数行核对
-      （第 8 节 Q&A 给出验证方式）。
+      启动回显逐项打印实际值，便于与 fake docker 捕获的 docker run 参数行核对。
 
   绕过 run.sh 的等价命令（必须带齐参数；以 schedule 为例）：
     docker run -d --name ai_comment \

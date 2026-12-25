@@ -30,7 +30,7 @@ def prompt_key(values: list) -> str:
     return PROMPT_KEY
 
 
-# 按日契约：与 frontline 共用平台层的同一时间戳规则，避免重复定义
+# 按日契约：与 frontline 共用平台层的同一时间戳规则
 file_inner_time_str = day_based_inner_time_str
 
 

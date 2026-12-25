@@ -1,12 +1,9 @@
-"""跨进程模型并发总闸：把「进程级 asyncio.Semaphore」升级为可跨容器共享的配额。
+"""跨进程模型并发总闸：用 N 个 token 文件 + ``fcntl.flock`` 实现可跨容器共享的配额。
 
-``cli.run()`` 原本按各线 ``AC_MODEL_CONCURRENCY`` 最大值创建一个进程内信号量；
-但 ``run.sh`` 的一次性补跑容器是另一个进程，也会解析出同样的上限，于是
-「常驻 12 + 补跑 12」。本模块用 N 个 token 文件 + ``fcntl.flock`` 实现共享配额：
 一次模型请求必须先非阻塞拿到一个 token，拿不到就异步退避重试，释放时解锁。
 token 文件位于挂卷内的 ``output/``，常驻与补跑容器看到同一份目录。
 
-无 fcntl 的平台回落到 ``asyncio.Semaphore``（退化为进程内限流，与旧行为一致）。
+无 fcntl 的平台回落到 ``asyncio.Semaphore``（退化为进程内限流）。
 """
 
 from __future__ import annotations

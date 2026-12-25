@@ -13,14 +13,13 @@ from string import Template
 
 @dataclass(frozen=True)
 class PromptPackage:
-    """一个提示词包的静态描述。"""
 
     type_ids: tuple
     sys_prompt: str
     QaInput: type
     QaOutput: type
     user_prompt_template: Template
-    # 模板占位符在构造时解析一次；逐行渲染不再重复调用 get_identifiers()
+    # 模板占位符在构造时解析一次
     _prompt_args: tuple = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):

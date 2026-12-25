@@ -5,7 +5,7 @@
   命名、调度、轮询、身份标识等业务差异由 ``profiles/<name>/`` 的 ``SETTING_DEFAULTS`` 差异补丁
   给出，``from_env()`` 逐层合并，同名 ``AC_*`` 仍为最高优先级。
 - ``_SETTINGS_FIELDS`` / ``_MODEL_FIELDS`` / ``_SFTP_FIELDS`` 只声明键名与类型，
-  默认值由 ``dataclasses.fields()`` 派生，声明表不重复写默认值。
+  默认值由 ``dataclasses.fields()`` 派生。
 - 项目根 = 模块导入时的启动工作目录（容器 ``-w /app``，裸机在项目根运行），
   源码挂载与安装到 site-packages 行为一致。
 - ``transport_config()`` 是流水线任务唯一的运行时配置来源，含已解析好的四个路径。
@@ -232,8 +232,7 @@ class Settings:
         defaults = {**_SETTINGS_DEFAULTS, **PLATFORM_SETTING_DEFAULTS,
                     **profile_obj.setting_defaults}
 
-        # profile 由下面的 profile_name 统一解析（含 AC_PROFILE 兜底），
-        # 不走 _read_env，避免读一遍又被立刻覆盖。
+        # profile 由下面的 profile_name 统一解析（含 AC_PROFILE 兜底）。
         values = {spec.attr: _read_env(e, spec, defaults[spec.attr])
                   for spec in _SETTINGS_FIELDS if spec.attr != "profile"}
         model_values = {spec.attr: _read_env(e, spec, _MODEL_DEFAULTS[spec.attr])
