@@ -133,7 +133,6 @@ class SingleSourceTest(unittest.TestCase):
         self.assertTrue((ROOT / "ai_comment" / "contract" / "comment_payload.py").is_file())
 
 
-# ---- 由按轮次归档的测试文件归并而来（按模块归属）----
 TRIGGER = datetime(2025, 12, 21)
 
 class ConcurrencyAndLayeringTest(unittest.TestCase):

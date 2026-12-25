@@ -202,7 +202,6 @@ class ScheduledLifecycleTest(unittest.TestCase):
             self.assertTrue((out / "WA028520251221000000.csv.part").exists())
 
 
-# ---- 由按轮次归档的测试文件归并而来（按模块归属）----
 
 class AuthenticationException(Exception):
     """离线替身：类名与 paramiko.AuthenticationException 一致，供异常分型使用。"""

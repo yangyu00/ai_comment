@@ -1,6 +1,5 @@
 """平台级公共默认：三条业务线一致的项只在此定义一次。
 
-从 ``profiles`` 包迁入 ``config`` 包，使 ``config`` 不再反向依赖 ``profiles``。
 ``config/settings.py`` 的三个 dataclass 直接引用本表作为字段默认值，
 ``_SETTINGS_DEFAULTS`` / ``_MODEL_DEFAULTS`` / ``_SFTP_DEFAULTS`` 仍由
 ``dataclasses.fields()`` 派生，但不再重复写任何默认值；业务线的

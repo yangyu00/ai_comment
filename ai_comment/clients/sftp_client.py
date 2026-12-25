@@ -8,10 +8,6 @@
 * ``RemoteNotReadyError``（IOError 子类）：远端输入尚未就绪、连接暂时不可用
   或传输中断，由 ``pipeline/fetch.py`` / ``pipeline/upload.py`` 按各自预算重试。
 
-``connect()`` 不再把 DNS 抖动、连接被拒、超时等可自愈故障一律打成
-``SftpConnectionError``，否则整条业务线会被监督循环反复重启重连，
-而不是平稳轮询。
-
 回传与本地原子写同口径：先 put 到带 PID 的 ``.part``，取消检查通过后才
 rename 成正式远端文件名，避免超时取消的残留线程留下半截文件被下游定长解析。
 远端 ``.part`` 残留不由本地保留期清理回收（``retention.cleanup`` 只扫本地

@@ -101,7 +101,6 @@ class PipelineOfflineTest(unittest.TestCase):
                 self.assertEqual(json.loads(out[18])["title1"], "能力定位")
 
 
-# ---- 由按轮次归档的测试文件归并而来（按模块归属）----
 TRIGGER = datetime(2025, 12, 21)
 
 class UploadRetryTest(unittest.TestCase):
@@ -180,7 +179,7 @@ class UploadRetryTest(unittest.TestCase):
         self.assertIn(("remove", fake.calls[0][1]), fake.calls)
 class ColumnContractTest(unittest.TestCase):
     def test_extra_column_fails_for_frontline(self):
-        """三条线口径统一：frontline 不再静默 zip 截断多出的列。"""
+        """三条线口径统一。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             inp = root / "in.csv"

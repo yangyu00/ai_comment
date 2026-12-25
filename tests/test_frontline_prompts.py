@@ -86,7 +86,7 @@ class PromptTextFrozenTest(unittest.TestCase):
                          self.BASELINE["ai02_sys"])
 
     def test_service_rating_comes_from_rules(self):
-        """评级代码、系统提示词、示例措辞三方同源，不再有冻结的服务档位文案。"""
+        """评级代码、系统提示词、示例措辞三方同源。"""
         for type_id, rules in (("1", AI01_RULES), ("2", AI02_RULES)):
             with self.subTest(type_id=type_id):
                 text = prompt_registry.get(type_id).sys_prompt

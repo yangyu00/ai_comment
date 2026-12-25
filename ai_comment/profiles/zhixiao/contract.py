@@ -11,7 +11,7 @@
 
 输出行的解析与渲染复用平台 ``contract/text_comment_output.py``，与 suixiao
 无横向依赖；解析失败降级为空串，空评语比例超标由流水线判失败。构造参数
-严格对应 3 列契约，上游多给一列会直接抛 TypeError，不再静默吞掉契约漂移。
+严格对应 3 列契约，上游多给一列会直接抛 TypeError。
 """
 
 from __future__ import annotations

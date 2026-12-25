@@ -10,7 +10,7 @@ RUN apt-get update \
 WORKDIR /app
 
 # ---- 依赖层（单独成层）----
-# requirements.txt: aiohttp>=3.8,<4 / paramiko>=2.12,<4（TSV 读取改用标准库 csv）
+# requirements.txt: aiohttp>=3.8,<4 / paramiko>=2.12,<4（TSV 读取用标准库 csv）
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt

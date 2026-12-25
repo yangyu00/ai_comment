@@ -25,7 +25,6 @@ class ModelClient:
         self._session = None
         # 优先复用 cli 下发的进程级总闸（多业务线并行时的峰值上限）；
         # 直接构造 / 离线测试注入的场景回落到本批次自己的信号量。
-        # async_llm_batch_queries 的签名保持不变，假模型客户端不受影响。
         self._semaphore = config.get("GLOBAL_SEMAPHORE") or asyncio.Semaphore(
             max(1, int(config["MODEL_CONCURRENCY"])))
 

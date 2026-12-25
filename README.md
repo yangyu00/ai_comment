@@ -27,7 +27,7 @@
 | 日志与退出码 | `runtime/logging_conf.py` 唯一格式定义处；0 成功、2 配置/连接错（含 .env 读取失败，沿 `BatchFailedError.cause` / `__cause__` 链判定）、3 运行失败（带 traceback） |
 | 回传重试 | `pipeline/upload.py` 与取数侧对称：认证/信道类快速失败，连接暂不可用与传输中断按 `AC_UPLOAD_RETRY_TIMES` / `AC_UPLOAD_INTERVAL_SECONDS` 重试；`put` 失败清理远端 `.part` |
 | 月度补跑 | 按月调度的业务线启动时检测「本窗口刚过触发时刻且本月产物缺失」，立即补跑一次（`AC_CATCH_UP_ON_START` 可关），不引入 last_run 状态机 |
-| 测试 | `tests/` 17 个文件 220 项全离线 unittest，含注入假模型客户端的全链路回归；`.github/workflows/tests.yml` 在 3.11 / 3.12 上跑回归与 `--check` |
+| 测试 | `tests/` 17 个文件 220 项全离线 unittest，含注入假模型客户端的全链路回归 |
 
 ---
 

@@ -3,9 +3,7 @@ ai_comment 容器运行说明
 
 0. 文档口径与唯一事实源
 ------------------------
-  唯一事实源：本次按顺序命中的 ① https://codeload.github.com/yangyu00/ai_comment/tar.gz/refs/heads/master
-  （HTTP 200、合法 gzip、解压后有文件）与本机实测结果；不写死包体字节数，避免归档变动后口径漂移。
-  下文路径/依赖名/命令全部以包体内文件为准。
+  唯一事实源：包体内文件。下文路径/依赖名/命令全部以包体内文件为准。
 
   包体判定：Python >= 3.11 的批处理常驻服务，入口 python3 -m ai_comment（ai_comment/__main__.py、
   cli.py）；依赖唯一事实源 requirements.txt：aiohttp>=3.8,<4 / paramiko>=2.12,<4
@@ -23,8 +21,8 @@ ai_comment 容器运行说明
   ./run.sh check 是离线配置自检（不连外部服务），二者口径不同；不存在聚合型健康端点。
 
   源码层裁剪与挂卷口径：
-    * 源码层按 .dockerignore 裁剪（72 个文件入镜像，5 个被排除：.env、
-      .env.full.example、.gitignore、.idea/.gitignore、.github/workflows/tests.yml），
+    * 源码层按 .dockerignore 裁剪（72 个文件入镜像，4 个被排除：.env、
+      .env.full.example、.gitignore、.idea/.gitignore），
       运行以挂卷内的完整项目根为准。
 
 1. 前置条件
@@ -151,13 +149,14 @@ ai_comment 容器运行说明
       docker load -i ai_comment-selfcontained.tar     # 仓库标签 ai_comment:runtime-selfcontained
       docker image inspect ai_comment:runtime-selfcontained
       ./run.sh
+    归档获取渠道 / 责任人占位：`<镜像交付责任人>`；仓库不附带，由部署环境提供。属外部依赖。
     两条路径都按 -v <项目根>:/app 运行，容器内以宿主机源码为准，改代码/脚本无需重建镜像。
 
 6. 端口口径（无监听、无映射）
 ------------------------------
   本项目无 HTTP server、无监听端口、无路由：AC_SFTP_PORT（默认 22）与
   AC_MODEL_BASE_URL 中的端口都是出站对端端口；Dockerfile 不写 EXPOSE，
-  run.sh 不再解析 --port / PORT / AC_EXPOSE_PORT，也不产生 -p 与「端口」回显。
+  run.sh 不解析 --port / PORT / AC_EXPOSE_PORT，也不产生 -p 与「端口」回显。
   HEALTHCHECK 探 PID 1 存活、不探端口；离线自检仍用 ./run.sh check。
   -e TZ 属运行时公共段：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" →
   回显「时区 : -e TZ=…」，与端口无关。
@@ -206,8 +205,7 @@ ai_comment 容器运行说明
         验证：./run.sh exec python3 -c
         'import os;print([k for k in os.environ if k.startswith("AC_")])'。
   Q: 端口参数与 -p 映射去哪了？
-     A: 应用无监听端口，原先预留的 --port / PORT / AC_EXPOSE_PORT 解析与 -p 落位
-        已作为死代码移除；Dockerfile 不写 EXPOSE，默认也无 -p，不会漏配。
+     A: 应用无监听端口，Dockerfile 不写 EXPOSE，默认也无 -p，不会漏配。
         验证：./run.sh help 与第 8 节的 fake docker 参数行。
   Q: 启动秒退 / 缺配置？
      A: ./run.sh logs 或 less output/run.log；退出码 2 打印缺少的键名；

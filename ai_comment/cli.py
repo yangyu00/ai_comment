@@ -178,7 +178,7 @@ async def run_pipeline(settings: Settings, trigger_time: datetime, spec: int = 0
 async def _run_batch_cycle(settings: Settings) -> None:
     """单条业务线的一次常驻批次：进程内 + 跨进程互斥、每批次清理、超期兜底。
 
-    提为模块级函数，供 schedule_at 唤起与启动时补跑共用同一套锁与预算。
+    供 schedule_at 唤起与启动时补跑共用同一套锁与预算。
     """
     lock = _lock_for(settings.profile)
     if lock.locked():

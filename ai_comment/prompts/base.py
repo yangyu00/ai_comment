@@ -13,7 +13,7 @@ from string import Template
 
 @dataclass(frozen=True)
 class PromptPackage:
-    """一个提示词包的静态描述（无动态导入、无文件扫描）。"""
+    """一个提示词包的静态描述。"""
 
     type_ids: tuple
     sys_prompt: str

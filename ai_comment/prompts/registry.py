@@ -1,4 +1,4 @@
-"""提示词包注册中心：静态注册，无 pkgutil 扫描、无按路径 exec_module。"""
+"""提示词包注册中心：静态注册。"""
 
 from __future__ import annotations
 
