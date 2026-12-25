@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# ai_comment 部署侧运行器（唯一事实源：本次 codeload 包体 + 本机实测）
+# ai_comment 部署侧运行器
 # 运行时公共段全部落在 DOCKER_ARGS：后台 / 前台 / 一次性任务均生效。
 set -euo pipefail
 
 IMAGE="${IMAGE:-ai_comment:runtime-selfcontained}"
 CONTAINER_NAME="${CONTAINER_NAME:-ai_comment}"
 ACTIVE_CONTAINER_NAME="$CONTAINER_NAME"
-WORKING_DIR="${WORKING_DIR:-/app}"          # 与 Dockerfile / 归档 config 的 WorkingDir 一致
+WORKING_DIR="${WORKING_DIR:-/app}"          # 与 Dockerfile 的 WORKDIR 一致
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${PROJECT_ROOT_OVERRIDE:-${PROJECT_ROOT}}"
 HOST_UID="$(id -u)"

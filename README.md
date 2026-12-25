@@ -2,7 +2,7 @@
 
 营业厅人员 **AI 绩效评语生成** 的批处理平台，承载三条**平级**业务线：`frontline`、`suixiao`、`zhixiao`。包名 `ai_comment` 只是平台/工程名，不代表某条业务线高一级；三条业务的契约、提示词与预设都在 `ai_comment/profiles/<name>/` 下。
 
-**一次启动即同时运行三条业务线**：`frontline` / `suixiao` / `zhixiao` 各自按自己的调度时刻独立唤起，不是指定一条启动。以 frontline 为例，一句话链路是 SFTP 当天唯一 `F09219` 文件 → 逐条大模型生成三段式评语 → `WA0285` 明细并立即回传；其触发时间由该业务线预设的 `AC_UPDATE_HOUR:AC_UPDATE_MINUTE` + `AC_DELAY_SECOND` 决定（17:55 唤起、18:00 触发），另两条分别是每月 2 日 00:00 与每日 17:00。
+**一次启动即同时运行三条业务线**：`frontline` / `suixiao` / `zhixiao` 各自按自己的调度时刻独立唤起，不是指定一条启动。以 frontline 为例，一句话链路是 SFTP 当天唯一 `F09219` 文件 → 逐条大模型生成三段式评语 → `WA0285` 明细并立即回传；其触发时间由该业务线预设的 `AC_UPDATE_HOUR:AC_UPDATE_MINUTE` + `AC_DELAY_SECOND` 决定（19:55 唤起、20:00 触发），另两条分别是每月 2 日 00:00 与每日 19:00。
 
 > 架构与数据契约看本文；部署、容器运行与排障看 `how_to_run.txt`，两者不重复叙述。
 
@@ -27,7 +27,7 @@
 | 日志与退出码 | `runtime/logging_conf.py` 唯一格式定义处；0 成功、2 配置/连接错（含 .env 读取失败，沿 `BatchFailedError.cause` / `__cause__` 链判定）、3 运行失败（带 traceback） |
 | 回传重试 | `pipeline/upload.py` 与取数侧对称：认证/信道类快速失败，连接暂不可用与传输中断按 `AC_UPLOAD_RETRY_TIMES` / `AC_UPLOAD_INTERVAL_SECONDS` 重试；`put` 失败清理远端 `.part` |
 | 月度补跑 | 按月调度的业务线启动时检测「本窗口刚过触发时刻且本月产物缺失」，立即补跑一次（`AC_CATCH_UP_ON_START` 可关），不引入 last_run 状态机 |
-| 测试 | `tests/` 19 个文件 216 项全离线 unittest，含注入假模型客户端的全链路回归与本轮整改专项回归 |
+| 测试 | `tests/` 19 个文件 216 项全离线 unittest，含注入假模型客户端的全链路回归 |
 
 ---
 
@@ -39,9 +39,9 @@
 {"title1": "能力定位", "content1": "...", "title2": "关键数据", "content2": "...", "title3": "训练建议", "content3": "..."}
 ```
 
-三段式评语的结构与标题由 `profiles/frontline/render.py` 固定：`_SECTIONS` 按「能力定位 / 关键数据参照 / 针对性训练建议」三个标签从模型自由文本切出 `content1` / `content2` / `content3`，`_TITLES` 给出 `title1` / `title2` / `title3`，未匹配到的段内容为空串。
+三段式评语的结构与标题由 `profiles/frontline/render.py` 固定：`_SECTIONS` 按「能力定位 / 关键数据参照 / 针对性训练建议」三个标签从模型自由文本切出 `content1` / `content2` / `content3`，`_TITLES` 给出 `title1` / `title2` / `title3`，未匹配到的段内容为空串。`parse()` 先把结果文本中的半角 `:` 统一替换为全角 `：`，再对每个标签用 `re.search(rf"{label}：(.*?)(?=\n|$)", text, re.DOTALL)` 取段内容并 `strip()`，最后 `json.dumps(payload, ensure_ascii=False)` 写入评语列。
 
-评级口径由 `profiles/frontline/prompts.py` 的 `RatingRules` 三张阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异在阈值与等级后缀词：ai01 销售 30/50/90、转型 30/70、销售第三档「一般且有待提升」、服务中档「稳定但效率有待提升」；ai02 销售 30/50/80、转型 30/80、销售第三档「一般」、服务中档「稳定」。系统提示词与用户提示词模板冻结在 `profiles/frontline/text.py`，由 `render_sys_prompt(rules)` 把销售/转型/服务的阈值数字、等级规则与示例措辞一并填入模板；评级代码 `QaInputBase.get_pre_comment()` 读同一张 `service_breaks`，三方不会静默漂移。
+评级口径由 `profiles/frontline/prompts.py` 的 `RatingRules` 三张阈值表给出：以**同类型厅**（旗舰厅 / 标准厅 / 社区厅 / 乡镇厅）内排名百分比为基准，分别评定销售能力（等效产能）、转型能力（外拓、触点转化、邀约）和服务能力（平均受理时长），再由模型基于「优势—短板」矛盾生成定位与改进建议。两套口径差异在阈值与等级后缀词：ai01 销售 30/50/90、转型 30/70、销售第三档「一般且有待提升」、服务中档「稳定但效率有待提升」；ai02 销售 30/50/80、转型 30/80、销售第三档「一般」、服务中档「稳定」。系统提示词与用户提示词模板冻结在 `profiles/frontline/text.py`，由 `render_sys_prompt(rules)` 把销售/转型/服务的阈值数字、等级规则与示例措辞一并填入模板；评级代码 `QaInputBase.get_pre_comment()` 读同一组阈值表，三方不会静默漂移。
 
 ### 处理流水线
 
@@ -68,9 +68,7 @@
 ├── .env.full.example                   # 全量可覆盖项参考清单（业务专属值均注释化）
 ├── .gitignore / .dockerignore           # 忽略 .idea/、inbox/、output/、日志与 .part/.tmp
 ├── README.md / how_to_run.txt          # 架构与数据契约 / 容器运行与排障
-├── 整改说明.md                         # 本轮修复清单、新增键、验证与剩余边界
 ├── Dockerfile / run.sh                 # 运行时镜像 / 一键启动脚本
-├── .github/workflows/ci.yml            # 语法检查 + 离线回归（Python 3.11 / 3.12）
 ├── io_samples/                         # 三条业务线各自的输入 / 输出对照样例
 │   ├── frontline/                      # 20 列 TSV（F09219 → WA0285）
 │   ├── suixiao/                        # 4 列 TSV，字段形态取自真实 AVL 的 head -10
@@ -92,7 +90,7 @@
 │   └── clients/                         # model_client.py / sftp_client.py
 ```
 
-依赖方向：`cli` → `profiles` / `pipeline` / `runtime` → `clients` / `contract` / `config`；`config/settings.py` 仍从 `profiles` 取业务线注册表与差异补丁，但**平台公共默认已迁入 `config/defaults.py`**，`profiles` 不再持有也不反向依赖 `config`。业务线目录只被 `profiles` 注册表加载，业务线之间不互相引用私有契约（共用的宽松解析与单段评语输出基类在 `contract/`）；外部 IO 只集中在 `clients/`，便于测试注入假客户端。
+依赖方向：`cli` → `profiles` / `pipeline` / `runtime` → `clients` / `contract` / `config`；`config/settings.py` 仍从 `profiles` 取业务线注册表与差异补丁，但平台公共默认在 `config/defaults.py`，`profiles` 不持有也不反向依赖 `config`。业务线目录只被 `profiles` 注册表加载，业务线之间不互相引用私有契约（共用的宽松解析与单段评语输出基类在 `contract/`）；外部 IO 只集中在 `clients/`，便于测试注入假客户端。
 
 ---
 
@@ -118,7 +116,7 @@
 | 分组 | 键 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | 业务线 | `AC_PROFILES` | 全部三条 | 逗号分隔的启用集合；未设置/留空 = `PROFILE_NAMES` 全集同时常驻 |
-| 调度 | `AC_UPDATE_HOUR` / `AC_UPDATE_MINUTE` / `AC_UPDATE_SECOND` | 17 / 55 / 0 | 每日唤起时刻 |
+| 调度 | `AC_UPDATE_HOUR` / `AC_UPDATE_MINUTE` / `AC_UPDATE_SECOND` | 19 / 55 / 0 | 每日唤起时刻 |
 | 调度 | `AC_UPDATE_DAY_OF_MONTH` | 空 | 空=每天；1–31=每月特定日 |
 | 调度 | `AC_DELAY_SECOND` | 300 | 批次触发时间 = 调度时刻 + 本值 |
 | 业务 | `AC_TYPE_IDS` | `1,2,3` | 允许处理的身份标识，逗号分隔；不在其中的行跳过并记日志 |
@@ -150,7 +148,7 @@ SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sft
 
 | 项 | frontline（默认） | suixiao | zhixiao |
 | --- | --- | --- | --- |
-| 唤起 | 每天 17:55:00，+300s 触发 | 每月 2 日 00:00:00，+300s 触发 | 每天 17:00:00，+300s 触发 |
+| 唤起 | 每天 19:55:00，+300s 触发 | 每月 2 日 00:00:00，+300s 触发 | 每天 19:00:00，+300s 触发 |
 | 输入 | `F09219{YYYYMMDD}000000.csv` | `F09277{YYYYMM}01000000.AVL` | `F09276{YYYYMMDD}000000.AVL` |
 | 输出 | `WA0285{YYYYMMDD}000000.csv` | `WA0315{YYYYMM}01000000.csv` | `WA0314{YYYYMMDD}000000.csv` |
 | 数据契约 | 20 列，三段式评语 JSON | 4 列，单段评语纯文本 | 输入 3 列 → 输出 4 列，单段评语纯文本 |
@@ -160,7 +158,7 @@ SFTP 连接超时（连接 / banner / 认证 30s、信道 60s）是 `clients/sft
 | 轮询 | 600s × 120 次 | 3600s × 500 次 | 600s × 120 次 |
 | 常驻超期兜底 | 24h 唤起周期 | 28 天唤起周期（最短月） | 24h 唤起周期 |
 
-各业务线还在 `profiles/<name>/__init__.py::build_profile()` 声明 `input_column_count`（20 / 4 / 3，由本线列常量派生），由 `pipeline/generate.py` 读取层统一校验，三条线对上游列数漂移的口径一致；zx01 提示词准则也已改用真实 AVL 取值（高产能人员 / 低产能人员 / 强外拓型等），不再出现「高中低三档」「强外拓型人员」这类对不上的措辞。
+各业务线还在 `profiles/<name>/__init__.py::build_profile()` 声明 `input_column_count`（20 / 4 / 3，由本线列常量派生），由 `pipeline/generate.py` 读取层统一校验，三条线对上游列数漂移的口径一致；zx01 提示词准则使用真实 AVL 取值（高产能人员 / 低产能人员 / 强外拓型等）。
 
 三条业务线共用一份 `.env.example`，**启动即全部运作**，不存在「切换业务线」这一步：业务差异全部由各自的差异补丁单源提供，因此也不存在「frontline 模板里的显式值遮蔽其它业务线预设」的问题。`AC_PROFILES` 只表达"启用哪些"，维护期可临时停用一条；需要覆盖某项预设时按需加同名 `AC_*` 键，全量键清单见 `.env.full.example` 与本节表格。`resolve_profiles()` 拒绝未知业务线名，CLI 返回退出码 2；`--check` 默认打印全部启用业务线的摘要，带 `--profile` 时只打印指定一条。
 
@@ -247,7 +245,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 输入 `F09276{YYYYMMDD}000000.AVL`、输出 `WA0314{YYYYMMDD}000000.csv`，均为 Tab 分隔、无表头、UTF-8；时间戳按**日**生成（与 frontline 共用平台层 `profiles.day_based_inner_time_str`），不像 suixiao 固定当月 01 日。**输入 3 列**：工号 / 员工产能 `cn_type` / 员工画像 `wt_type`；**输出 4 列** = 工号 / 员工产能 / 员工画像 / 评语（下游按位置解析，顺序唯一定义在 `profiles/zhixiao/contract.py::ZX_OUTPUT_FIELDS`）。`ZX_INPUT_FIELDS` = `employee_id` / `cn_type` / `wt_type`，评语键同样来自 `contract/text_comment_output.py`。`ZxQaInput` 构造参数严格对应 3 列，上游多给一列会直接抛 `TypeError`，不再静默吞掉契约漂移。
 
-真实 AVL 的字段取值（已核对 `head -10 F0927620261223000000.AVL`）：工号为短标识串，如 `c52xy01b`、`aa2adabQ`；员工产能为 `高产能人员` / `低产能人员`；员工画像为 `强外拓型` / `波动型` / `潜力型` / `边缘型`。契约只做原样透传，不做映射或裁剪，用户提示词渲染出的就是 `员工产能: 高产能人员` 这类原文；**zx01 系统提示词的评价准则已改用同一套取值**（两档产能、四种画像，且不带多余的「人员」后缀），不再出现「分高中低三档」「强外拓型人员」这类对不上的措辞，由 `tests/test_zhixiao_profile.py` 断言锁定。
+真实 AVL 的字段取值（已核对 `head -10 F0927620261223000000.AVL`）：工号为短标识串，如 `c52xy01b`、`aa2adabQ`；员工产能为 `高产能人员` / `低产能人员`；员工画像为 `强外拓型` / `波动型` / `潜力型` / `边缘型`。契约只做原样透传，不做映射或裁剪，用户提示词渲染出的就是 `员工产能: 高产能人员` 这类原文；**zx01 系统提示词的评价准则使用同一套取值**（两档产能、四种画像，且不带多余的「人员」后缀），由 `tests/test_zhixiao_profile.py` 断言锁定。
 
 与 suixiao 一样，`ZxQaOutput.parse` / `is_empty` / `__str__` 复用平台 `contract/text_comment_output.py`，两条业务线不再有横向依赖；解析失败降级为空串；空值归一化由读取层用 `contract/normalize.py::normalize_null` 统一完成，pandas 默认 NA 解析关闭，输出不会出现 `nan`。
 
@@ -257,7 +255,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 ## 7. 核心机制
 
-- **静态提示词注册**：平台 `prompts/` 只提供 `PromptPackage` / `PromptRegistry` 抽象，不持有业务注册实例；`profiles/frontline/prompts.py` 静态构造 ai01 / ai02 并注册到本业务线私有的注册中心，无 `pkgutil` 扫描、无按文件路径 `exec_module`。三张 `RatingRules` 阈值表同时驱动评级代码与系统提示词（含服务能力三档与示例措辞），其余文案冻结不动；新增一类人员只需在业务线内给出新阈值并注册。
+- **静态提示词注册**：平台 `prompts/` 只提供 `PromptPackage` / `PromptRegistry` 抽象，不持有业务注册实例；`profiles/frontline/prompts.py` 静态构造 ai01 / ai02 并注册到本业务线私有的注册中心，无 `pkgutil` 扫描、无按文件路径 `exec_module`。三张 `RatingRules` 阈值表同时驱动评级代码与系统提示词（含服务能力三档与示例措辞），其余文案冻结不动；新增一类人员只需在业务线内给出新阈值并注册。三张表按 `(上限比例, 后缀词)` 升序：ai01 的 `sales_breaks` 为 (0.3, 卓越) / (0.5, 良好) / (0.9, 一般且有待提升) / (1.0, 有待提升)，`tc_breaks` 为 (0.3, 突出) / (0.7, 一般) / (1.0, 较弱)，`service_breaks` 为 (0.3, 高效) / (0.7, 稳定但效率有待提升) / (1.0, 效率有待提升)；ai02 依次为 (0.3, 卓越) / (0.5, 良好) / (0.8, 一般) / (1.0, 有待提升)、(0.3, 突出) / (0.8, 一般) / (1.0, 较弱)、(0.3, 高效) / (0.7, 稳定) / (1.0, 效率有待提升)。`tc_high` / `tc_low` 取 `tc_breaks` 前两项的上限比例，`render_sys_prompt(rules)` 以 `int(round(value * 100))` 把比例换成百分数填入模板。
 - **配置贯通**：`cli.main()` 用 `resolve_profiles()` 得到启用集合，为每条业务线构造一个 `Settings` 实例组成 `settings_map` 显式下传；`transport_config()` 按该线预设生成任务字典（含 `MAX_EMPTY_COMMENT_RATIO`，无第二处默认值）；`make_model_api(config)` 由运行时配置构造批次级 `ModelClient`，复用一个 `aiohttp` 会话、按 `AC_MODEL_CONCURRENCY` 信号量限流并按 `AC_MODEL_MAX_RETRIES` 退避重试，结构异常降级为空串、重试耗尽记 ERROR 后降级。
 - **原子写、行数校验与远端原子回传**：输入用 `atomic_io.atomic_download`、输出用 `atomic_text_write`，均先写**带 PID** 的 `.part` 再 `os.replace`；`sftp_client.upload` 同样先 put 到远端 `.part`，取消检查通过后才 rename 成正式远端名，超时取消的残留线程不会留下半截文件。输出校验「应处理行数 == 实际写出行数」后替换；**无可处理行直接判失败**，不落 0 字节正式产物；异常删除 `.part` 并上抛，`sftp_put` 拒绝回传缺失或空结果。
 - **失败可观测与异常隔离**：任务异常由调度器转 `BatchFailedError`，`schedule_at` 记录后上抛，经 `_supervise_profile` 捕获：只按退避重启该业务线，其它线照常运行，CLI 不再因单线失败结束整个进程；重启后从下一次唤起开始，**不自动补跑失败批次**，补跑请用 `--once`（月度业务线在进程启动时另有独立的「窗口补跑」检测，见下条，二者不冲突）。容器 `--restart unless-stopped` 仍是整个进程崩溃时的最后兜底。空评语比例超标同样走失败通路，不再出现「全空评语 + 退出码 0」。
@@ -298,8 +296,8 @@ python -m unittest discover -s tests -v
 - **输出无表头**：下游按 20 列定长位置解析，字段顺序不可调整；frontline 契约常量的顺序由 `test_frontline_contract.py` 严格断言。
 - **异常策略与月度窗口**：批次失败会以退出码 3 与 traceback 暴露；三条业务线并行且异常隔离，监督循环**重启后仍不补跑失败批次**。月度 suixiao 的轮询预算约 20.84 天、唤起周期按最短月 28 天，`schedule_at` 本身没有「错过即补跑」语义；现由 `AC_CATCH_UP_ON_START` 在**进程启动时**按「窗口刚过触发时刻 + 迟到 ≤3 天 + 本月产物缺失」补跑一次，覆盖窗口内崩溃/重启的常见情形。超过 3 天的旧窗口、或窗口内失败但进程始终未重启，仍需自行 `--once` 补跑（或编排层按非零退出 / RestartCount 告警），可用 `AC_PROFILES` 临时停用其它线。
 - **并发基线**：三条业务线共享同一份凭据、`inbox/` 与 `output/`，但文件名前缀各不同，产物不冲突；锁按业务线隔离，A 线在跑不挡 B 线补跑。命名类 `AC_*` 覆盖会对三条实例同时生效，跨业务线定制目录/命名时应分别设定或使用预设。模型并发由 `AC_MODEL_CONCURRENCY` 单独限流，**批次取消后已启动的同步 IO 仍无法中断**（`finally` 会立即释放锁），靠 PID 级 `.part`、取消判定与 1 小时残留保护兜底；若部署要求零重叠窗口，需在编排层追加批次级栅栏。
-- **依赖上界与 CI**：`requirements.txt` 固定主版本上界，避免构建时拉到跨大版本依赖；升级需先跑离线回归。`.github/workflows/ci.yml` 在 Python 3.11 / 3.12 矩阵上执行 `compileall` 与全量离线回归，并在推送/PR 时自动校验。尚未引入 lock / 哈希文件，构建结果仍依赖 PyPI 解析，如部署要求逐字节可复现，需在部署流程补 `pip-compile` 产物。
-- **无监听端口**：本项目无 HTTP server，`AC_SFTP_PORT` 与 `AC_MODEL_BASE_URL` 中的端口均为出站对端端口；不写 `EXPOSE`、不做 `-p` 映射、`HEALTHCHECK` 用离线 `--check`；仓库也不附带可直接 `docker load` 的镜像包，须按 `how_to_run.txt` 第 5 节自行构建或由部署环境提供。
+- **依赖上界**：`requirements.txt` 固定主版本上界，避免构建时拉到跨大版本依赖；升级需先跑离线回归。尚未引入 lock / 哈希文件，构建结果仍依赖 PyPI 解析，如部署要求逐字节可复现，需在部署流程补 `pip-compile` 产物。
+- **无监听端口**：本项目无 HTTP server，`AC_SFTP_PORT` 与 `AC_MODEL_BASE_URL` 中的端口均为出站对端端口；不写 `EXPOSE`、默认不做 `-p` 映射、`HEALTHCHECK` 用离线 `--check`；仓库也不附带可直接 `docker load` 的镜像包，须按 `how_to_run.txt` 第 5 节自行构建或由部署环境提供。
 
 ---
 

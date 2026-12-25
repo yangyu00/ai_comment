@@ -1,6 +1,4 @@
-# ai_comment 标准 Dockerfile（路径 A：联网 + docker daemon 直接 build）
-# 事实源：本次 codeload 包体 pyproject.toml / requirements.txt / ai_comment/cli.py / Dockerfile，
-# 以及本机实测（无 HTTP server、无监听端口、无路由；入口 python3 -m ai_comment）。
+# ai_comment 标准 Dockerfile
 FROM python:3.12-slim
 
 # 调度时刻与文件名内 14 位时间戳按进程本地时间计算，需要 Asia/Shanghai
@@ -32,7 +30,7 @@ ENV PYTHONUNBUFFERED=1 \
 # AC_MODEL_BASE_URL 中的端口都是出站对端端口，故不写 EXPOSE，也不做 -p 映射。
 # 健康检查选 --check：只校验配置与路径，不连任何外部服务、不做清理、不创建目录，
 # 不会因 SFTP / 模型服务不可达而误判存活；也不存在「聚合型健康端点」。
-# exec 形式与自包含归档的 config.Healthcheck 完全一致，且不依赖镜像内 shell。
+# exec 形式，不依赖镜像内 shell。
 HEALTHCHECK --interval=60s --timeout=20s --start-period=10s --retries=3 \
     CMD ["python3", "-m", "ai_comment", "--check"]
 
