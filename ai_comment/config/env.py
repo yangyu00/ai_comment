@@ -1,7 +1,10 @@
 """轻量 .env 加载（仅标准库）。
 
 规则：
-- 读取项目根（启动工作目录）下的 .env；文件不存在时静默跳过。
+- 默认读取项目根（启动工作目录）下的 .env；文件不存在时静默跳过。
+- 路径唯一解析点 ``env_file_path()``：``AI_COMMENT_ENV_FILE`` 指定时优先，
+  否则用 ``DEFAULT_ENV_PATH``。CLI 的 ``--env-file`` 会把解析结果写回该环境键，
+  HEALTHCHECK 短命进程也读同一个键，两条链路不会各自猜一份路径。
 - 支持 # 注释、空行、可选的 export 前缀、单/双引号包裹的值。
 - 只补齐「当前进程尚未设置」的变量：真实环境变量始终优先。
 - 日志只记录键名，不打印任何值。
@@ -15,6 +18,13 @@ from pathlib import Path
 from .settings import PROJECT_ROOT
 
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
+ENV_FILE_ENV_KEY = "AI_COMMENT_ENV_FILE"
+
+
+def env_file_path() -> Path:
+    """与 CLI / HEALTHCHECK 共用的 .env 路径解析点。"""
+    raw = (os.environ.get(ENV_FILE_ENV_KEY) or "").strip()
+    return Path(raw).expanduser() if raw else DEFAULT_ENV_PATH
 
 
 def parse_env_file(path: Path) -> dict:
@@ -42,7 +52,7 @@ def parse_env_file(path: Path) -> dict:
 
 def apply_env_file(path: Path | None = None) -> list:
     """把 .env 中尚未设置的变量写入 os.environ，返回实际写入的键名列表。"""
-    env_path = path or DEFAULT_ENV_PATH
+    env_path = path or env_file_path()
     applied: list = []
     for key, value in parse_env_file(env_path).items():
         if key not in os.environ:

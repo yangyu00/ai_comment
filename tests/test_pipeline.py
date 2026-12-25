@@ -14,9 +14,9 @@ import unittest
 from ai_comment.cli import run_pipeline
 from ai_comment.clients import sftp_client
 from ai_comment.config.settings import Settings
-from ai_comment.pipeline import atomic_io, fetch, upload, upload as upload_mod
+from ai_comment.pipeline import fetch, upload as upload_mod
 from ai_comment.pipeline.generate import PipelineResultError, ai_comment
-from ai_comment.profiles import PROFILE_NAMES, get_profile
+from ai_comment.profiles import get_profile
 from ai_comment.runtime.scheduler import BatchFailedError
 
 
@@ -29,6 +29,34 @@ FAKE_LLM_RESULT = (
     "关键数据参照：销售排名前9.1%（卓越），外拓前4.8%（突出）。\n"
     "针对性训练建议：强化触点转化话术，目标提升至前10%。"
 )
+
+
+class FetchClockTest(unittest.TestCase):
+    def test_wakeup_rechecks_wall_clock(self):
+        """取数等待触发与 schedule_at 同口径：唤醒后按墙上钟复核。"""
+        sleeps = []
+
+        class FakeDatetime(datetime):
+            seq: list = []
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.seq.pop(0) if len(cls.seq) > 1 else cls.seq[0]
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+
+        FakeDatetime.seq = [
+            FakeDatetime(2026, 12, 25, 10, 0, 0),   # 首轮 remaining
+            FakeDatetime(2026, 12, 25, 17, 59, 0),  # 唤醒复核：还差 60s
+            FakeDatetime(2026, 12, 25, 17, 59, 0),  # 第二轮 remaining
+            FakeDatetime(2026, 12, 25, 18, 0, 1),   # 二次复核：已到达
+            FakeDatetime(2026, 12, 25, 18, 0, 1),   # 结束判定
+        ]
+        with patch.object(fetch, "datetime", FakeDatetime), \
+             patch.object(fetch.asyncio, "sleep", fake_sleep):
+            asyncio.run(fetch._wait_until_wall_clock(datetime(2026, 12, 25, 18, 0, 0), None))
+        self.assertEqual(sleeps, [28800, 60])
 
 
 async def _fake_batch(model_api, sys_contents, user_contents):

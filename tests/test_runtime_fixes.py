@@ -149,7 +149,7 @@ class CrossProcessQuotaTest(unittest.TestCase):
             asyncio.run(scenario())
             self.assertEqual(len(list(directory.glob(".model_quota.*.token"))), 2)
 
-    def test_pipeline_forwards_quota_to_model_client(self):
+    def test_pipeline_forwards_quota_at_chunk_level(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = _settings(Path(tmp))
             quota = model_quota.build(Path(tmp) / "output", 3)
@@ -157,11 +157,45 @@ class CrossProcessQuotaTest(unittest.TestCase):
             async def scenario():
                 cli._MODEL_SEMAPHORE.set(quota)
                 cfg = cli._task_pipeline(s, TRIGGER)[0][1][0]
-                self.assertIs(cfg["GLOBAL_QUOTA"], quota)
-                return ModelClient(cfg)._semaphore
+                return cfg, ModelClient(cfg)._semaphore
 
-            self.assertIs(asyncio.run(scenario()), quota)
+            cfg, semaphore = asyncio.run(scenario())
             cli._MODEL_SEMAPHORE.set(None)
+            self.assertIs(cfg["BATCH_QUOTA"], quota)
+            self.assertNotIn("GLOBAL_QUOTA", cfg)
+            # 跨进程配额不再挂到每条请求上；块内只做进程内限流
+            self.assertIsInstance(semaphore, asyncio.Semaphore)
+            self.assertEqual(semaphore._value, s.model_concurrency)
+
+    def test_quota_is_acquired_once_per_chunk(self):
+        """两个分块只占两次 token，而不是逐条请求获取。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s = _settings(root)
+            input_path = root / "inbox" / "F0921920251221000000.csv"
+            rows = [("\t".join(["v"] * 18 + ["\\N", "1"])) for _ in range(3)]
+            input_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            cfg = s.transport_config(TRIGGER)
+            cfg["INPUT_PATH"] = str(input_path)
+            cfg["OUTPUT_PATH"] = str(root / "output" / "WA028520251221000000.csv")
+            cfg["BATCH_SIZE"] = 2
+
+            class CountingQuota:
+                def __init__(self): self.enters = 0
+                async def __aenter__(self): self.enters += 1; return self
+                async def __aexit__(self, *exc): return None
+
+            quota = CountingQuota()
+            cfg["BATCH_QUOTA"] = quota
+
+            async def fake_batch(model_api, sys_contents, user_contents):
+                return ["能力定位：甲\n关键数据参照：乙\n针对性训练建议：丙"
+                        for _ in sys_contents]
+
+            from ai_comment.pipeline import generate
+            with patch.object(generate, "async_llm_batch_queries", fake_batch):
+                asyncio.run(generate.ai_comment(cfg))
+            self.assertEqual(quota.enters, 2)
 
 
 class SupervisorAndCatchUpTest(unittest.TestCase):

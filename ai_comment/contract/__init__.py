@@ -2,9 +2,6 @@
 
 各业务线的列数、列名、提示词与输出渲染位于 ``ai_comment/profiles/<name>/``，
 平台层不持有任何业务线专属的数据契约。
+
+本包不导出公共 API 门面；调用方一律从具体模块导入，避免门面与实现两处改名同步。
 """
-
-from .comment_payload import extract_comment_payload
-from .normalize import NULL_TOKENS, normalize_null
-
-__all__ = ["NULL_TOKENS", "normalize_null", "extract_comment_payload"]

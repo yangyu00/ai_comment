@@ -306,7 +306,9 @@ class Settings:
         if self.batch_size < 1:
             raise ConfigurationError("AC_BATCH_SIZE 必须大于等于 1")
         if not self.type_ids:
-            raise ConfigurationError("AC_TYPE_IDS 不能为空")
+            raise ConfigurationError(
+                "业务线契约 AC_TYPE_IDS 不能为空（请在 profiles/<业务线>/__init__.py "
+                "的 SETTING_DEFAULTS 中修正，不接受同名环境变量覆盖）")
         if self.interval_seconds <= 0:
             raise ConfigurationError("AC_INTERVAL_SECONDS 必须大于 0")
         if self.retry_times < 0:

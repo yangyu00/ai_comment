@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import csv
+import json
 import unittest
 from pathlib import Path
 
 from ai_comment.config.settings import Settings
 from ai_comment.contract.normalize import normalize_null
-from ai_comment.profiles.frontline.columns import (
-    INPUT_COLUMNS, OUTPUT_COLUMNS, OUTPUT_FIELDS, parse_comment,
-)
+from ai_comment.profiles.frontline.columns import INPUT_COLUMNS, OUTPUT_FIELDS
 from ai_comment.profiles.frontline.render import QaOutputBase
 from ai_comment.profiles.frontline.prompts import QaInput
 
@@ -38,20 +37,18 @@ class ContractTest(unittest.TestCase):
         src = read_tsv(INPUT_SAMPLE)[0]
         out = read_tsv(OUTPUT_SAMPLE)[0]
         self.assertEqual(len(out), 20)
-        self.assertEqual(len(OUTPUT_COLUMNS), 20)
-        self.assertEqual(INPUT_COLUMNS, OUTPUT_COLUMNS)
+        self.assertEqual(len(INPUT_COLUMNS), len(OUTPUT_FIELDS))
         for idx in list(range(18)) + [19]:
             self.assertEqual(out[idx], src[idx])
 
     def test_comment_column_is_three_section_json(self):
         out = read_tsv(OUTPUT_SAMPLE)[0]
-        data = parse_comment(out[18])
+        data = json.loads(out[18])
         self.assertEqual(data["title1"], "能力定位")
         self.assertEqual(data["title2"], "关键数据")
         self.assertEqual(data["title3"], "训练建议")
         for key in ("content1", "content2", "content3"):
             self.assertTrue(data[key])
-        self.assertEqual(parse_comment("not-json"), {})
 
     def test_output_fields_match_qa_output_base(self):
         self.assertEqual(len(OUTPUT_FIELDS), 20)

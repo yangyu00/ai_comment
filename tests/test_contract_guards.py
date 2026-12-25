@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 from ai_comment import cli
 from ai_comment.config import settings as sm
-from ai_comment.config.settings import (ConfigurationError, Settings,
+from ai_comment.config.settings import (Settings,
                                         contract_fields, resolve_profiles)
 from ai_comment.profiles import PROFILE_NAMES, get_profile
 from ai_comment.runtime import healthcheck, scheduler as scheduler_mod
@@ -170,6 +170,27 @@ class IdleHeartbeatTest(unittest.TestCase):
 
 
 class StatusDirSingleSourceTest(unittest.TestCase):
+    def test_healthcheck_uses_custom_env_file(self):
+        """自定义 .env 经 AI_COMMENT_ENV_FILE 传递，状态目录仍与写入侧同源。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            custom = root / "custom_status"
+            custom.mkdir()
+            env_file = root / "custom.env"
+            env_file.write_text(f"AC_LOCAL_OUTPUT_DIR={custom}\n", encoding="utf-8")
+            status = custom / ".batch.frontline.status"
+            status.write_text(json.dumps({
+                "phase": "idle", "heartbeat_at": datetime.now().isoformat(timespec="seconds"),
+                "stale_seconds": 300, "last_result": "success",
+                "consecutive_failures": 0,
+            }), encoding="utf-8")
+
+            with patch.object(healthcheck, "_PROC_CMDLINE", root / "no-proc"), \
+                 patch.dict(os.environ, {"AI_COMMENT_ENV_FILE": str(env_file)}):
+                ok, reason = healthcheck.check()
+                self.assertTrue(ok, reason)
+                self.assertIn("1 条业务线心跳新鲜", reason)
+
     def test_healthcheck_follows_configured_output_dir(self):
         """AC_LOCAL_OUTPUT_DIR 写在 .env 时，状态目录仍与写入侧同源。"""
         with tempfile.TemporaryDirectory() as tmp:

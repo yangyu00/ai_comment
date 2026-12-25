@@ -1,5 +1,5 @@
-"""配置层：环境变量声明、唯一默认值源、.env 加载与业务线启用集合。"""
+"""配置层：环境变量声明、平台公共默认值、.env 加载与业务线启用集合。
 
-from .settings import ConfigurationError, Settings, resolve_profiles
-
-__all__ = ["ConfigurationError", "Settings", "resolve_profiles"]
+本包不导出公共 API 门面；调用方一律从具体模块导入（如
+``from ai_comment.config.settings import Settings``），避免门面与实现两处改名同步。
+"""

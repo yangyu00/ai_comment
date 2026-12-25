@@ -122,8 +122,11 @@ usage() {
   DOCKER_LOG_MAX_SIZE=10m       容器单份日志上限
   DOCKER_LOG_MAX_FILE=3         容器日志保留份数
   AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD=0   HEALTHCHECK 连续失败阈值（0=默认关闭）
+  AI_COMMENT_ENV_FILE=...            自定义 .env 路径（注入 -e，CLI 与 HEALTHCHECK 同源）
 
 .env 凭据: AC_* 由应用 config/env.py 读取；镜像内不含任何凭据值。
+  自定义 .env 路径请用 AI_COMMENT_ENV_FILE 指定（run.sh 注入 -e 供 HEALTHCHECK 读到）；
+  --env-file 只影响当前 CLI 进程，适合一次性自检/补跑。
 
 一次性/交互模式（once/check/cli/exec/cleanup/test/shell）未显式设 DETACH 时自动保持前台。
 后台模式不使用 --rm：启动失败时容器与日志都保留，排查用 ./run.sh logs 或
@@ -223,6 +226,10 @@ fi
 if [[ -n "${AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD:-}" ]]; then
     DOCKER_ARGS+=(-e "AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD=${AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD}")
 fi
+# 自定义 .env 路径：CLI 与 HEALTHCHECK 短命进程共用同一路径解析点，避免状态目录分叉
+if [[ -n "${AI_COMMENT_ENV_FILE:-}" ]]; then
+    DOCKER_ARGS+=(-e "AI_COMMENT_ENV_FILE=${AI_COMMENT_ENV_FILE}")
+fi
 
 if [[ "$DETACH" == "1" ]]; then
     DOCKER_ARGS+=(-d)
@@ -254,6 +261,9 @@ else
     echo "seccomp : ${SECCOMP_OPT} （运行时参数，不进镜像 config）"
 fi
 echo "时区 : -e TZ=${TZ_VALUE}"
+if [[ -n "${AI_COMMENT_ENV_FILE:-}" ]]; then
+    echo "配置 : -e AI_COMMENT_ENV_FILE=${AI_COMMENT_ENV_FILE} （CLI 与 HEALTHCHECK 同源）"
+fi
 echo "命令 : ${CMD[*]}"
 if [[ "$DETACH" == "1" ]]; then
     echo "运行 : 后台（失败时保留容器与日志，不自动删除）"

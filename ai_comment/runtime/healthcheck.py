@@ -34,13 +34,13 @@ _PATH_ENV_KEYS = ("AC_PROFILES", "AC_LOCAL_INPUT_DIR", "AC_LOCAL_OUTPUT_DIR")
 def _configured_status_dirs() -> list[Path]:
     """与常驻写入侧同源：合并 .env 与进程环境中的路径键后构造各线 Settings。
 
-    ``config/env.py::parse_env_file`` 是标准库实现，与 ``cli.main`` 的
-    ``apply_env_file`` 同一解析口径；进程环境优先于 .env。
+    ``config/env.py::env_file_path()`` 是路径唯一解析点（``AI_COMMENT_ENV_FILE``
+    优先），与 ``cli.main`` 的 ``apply_env_file`` 同源；进程环境优先于 .env。
     """
-    from ai_comment.config.env import DEFAULT_ENV_PATH, parse_env_file
+    from ai_comment.config.env import env_file_path, parse_env_file
     from ai_comment.config.settings import Settings, resolve_profiles
 
-    env = {key: value for key, value in parse_env_file(DEFAULT_ENV_PATH).items()
+    env = {key: value for key, value in parse_env_file(env_file_path()).items()
            if key in _PATH_ENV_KEYS}
     env.update({key: value for key, value in os.environ.items()
                 if key in _PATH_ENV_KEYS})

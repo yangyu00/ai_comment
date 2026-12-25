@@ -21,7 +21,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from ai_comment.pipeline.atomic_io import atomic_text_write
+from ai_comment.common.atomic_io import atomic_text_write
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,29 @@ def record_start(settings, phase: str = "running") -> None:
 
 
 def record_heartbeat(settings) -> None:
-    """批次进行中刷新心跳，不改动 last_result / 失败计数。"""
+    """批次进行中刷新心跳，不改动 last_result / 失败计数。
+
+    调用方（批次内 _heartbeat_loop 与空闲期 schedule_at 回调）都按
+    ``AC_STATUS_HEARTBEAT_SECONDS`` 触发，但落盘按 ``stale_seconds / 3`` 降频：
+    只在文件里的心跳确实变旧时才做一次原子替换写，避免三线常驻每 60s 就产生
+    一次 os.replace（一天约 4320 次）。该间隔使最坏新鲜度仍远小于陈旧阈值；
+    外部把 heartbeat_at 改旧时能立即补写，状态目录解析口径不变。
+    """
+    path = status_path(settings)
+    if not path.is_file():
+        write_status(settings)
+        return
+    data = read_status(settings)
+    min_interval = float(getattr(settings, "status_stale_seconds",
+                                 DEFAULT_STALE_SECONDS)) / 3
+    raw = data.get("heartbeat_at")
+    if raw:
+        try:
+            age = (datetime.now() - datetime.fromisoformat(raw)).total_seconds()
+            if age < min_interval:
+                return
+        except (TypeError, ValueError):
+            pass
     write_status(settings)
 
 

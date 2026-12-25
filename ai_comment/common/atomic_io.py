@@ -3,7 +3,8 @@
 临时文件名带 PID，文件名以 ``.part`` 结尾，保留期清理的活跃残留保护规则生效。
 
 远端回传同样使用带 PID 的 ``.part`` + rename（见 clients/sftp_client.py::upload），
-本地与远端采用同一套原子性口径。
+本地与远端采用同一套原子性口径。本模块位于 ``common`` 层，供 ``pipeline``
+与 ``runtime`` 共同向下依赖。
 """
 
 from __future__ import annotations

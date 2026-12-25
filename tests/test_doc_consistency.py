@@ -74,6 +74,34 @@ class DocConsistencyTest(unittest.TestCase):
             with self.subTest(doc=path.name):
                 self.assertIn("AC_PROJECT_ROOT", _text(path))
 
+    def test_automation_and_alert_assets_exist(self):
+        """CI 与编排告警入口不能只在文档里承诺。"""
+        self.assertTrue((ROOT / ".github" / "workflows" / "ci.yml").is_file())
+        self.assertTrue((ROOT / "scripts" / "alert_status.py").is_file())
+        ci = _text(ROOT / ".github" / "workflows" / "ci.yml")
+        self.assertIn("unittest discover", ci)
+        self.assertIn("ai_comment --check", ci)
+        self.assertIn("scripts/alert_status.py", _text(HOWTO))
+
+    def test_env_file_path_is_single_sourced(self):
+        """自定义 .env 路径经 run.sh 注入，CLI 与 HEALTHCHECK 不各猜一份。"""
+        runsh = _text(RUNSH)
+        self.assertIn("AI_COMMENT_ENV_FILE", runsh)
+        self.assertIn("-e \"AI_COMMENT_ENV_FILE=${AI_COMMENT_ENV_FILE}\"", runsh)
+        source = _text(ROOT / "ai_comment" / "runtime" / "healthcheck.py")
+        self.assertIn("env_file_path()", source)
+        self.assertNotIn("from ai_comment.config.env import DEFAULT_ENV_PATH", source)
+
+    def test_dependencies_are_pinned(self):
+        """依赖精确锁定：升级不会静默改变异常类型判定口径。"""
+        requirements = _text(ROOT / "requirements.txt").splitlines()
+        active = [line.strip() for line in requirements
+                  if line.strip() and not line.lstrip().startswith("#")]
+        self.assertEqual(len(active), 2)
+        for line in active:
+            with self.subTest(line=line):
+                self.assertIn("==", line)
+
     def test_run_sh_modes_are_listed_in_usage(self):
         usage = _text(RUNSH)
         for mode in ("schedule", "once", "check", "cli", "exec", "cleanup",

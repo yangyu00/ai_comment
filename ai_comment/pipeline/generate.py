@@ -18,7 +18,7 @@ import os
 
 from ai_comment.clients.model_client import async_llm_batch_queries, make_model_api
 from ai_comment.contract.normalize import normalize_null
-from .atomic_io import atomic_text_write
+from ai_comment.common.atomic_io import atomic_text_write
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,19 @@ def _iter_chunks(input_path: str, batch_size: int):
                 chunk = []
         if chunk:
             yield chunk
+
+
+async def _batch_query(config, client, sys_contents, user_contents) -> list:
+    """一个分块只占一次跨进程配额，块内并发由 ModelClient 的进程内信号量限流。
+
+    配额由 cli 经 transport_config 下发（常驻与补跑容器共享 output/ 下的 token 文件）；
+    原先每条模型请求都做一次 flock 扫描 + to_thread 调度，是全流程最明显的热点。
+    """
+    quota = config.get("BATCH_QUOTA")
+    if quota is None:
+        return await async_llm_batch_queries(client, sys_contents, user_contents)
+    async with quota:
+        return await async_llm_batch_queries(client, sys_contents, user_contents)
 
 
 async def ai_comment(config):
@@ -93,8 +106,8 @@ async def ai_comment(config):
 
                 if not sys_contents:
                     continue
-                llm_results = await async_llm_batch_queries(
-                    client, sys_contents, user_contents)
+                llm_results = await _batch_query(
+                    config, client, sys_contents, user_contents)
                 if len(llm_results) != len(outputs):
                     raise PipelineResultError(
                         f"模型返回条数不符: 期望 {len(outputs)}，实际 {len(llm_results)}")

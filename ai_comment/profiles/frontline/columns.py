@@ -3,11 +3,14 @@
 输入 / 输出均为 Tab 分隔、无表头、固定 20 列的 TSV；
 下游按列位置解析，字段顺序不可随意调整。
 公共空值口径见 ``ai_comment/contract/normalize.py``。
+
+``INPUT_COLUMNS`` 是中文列名说明（供文档与契约自检用），
+``OUTPUT_FIELDS`` 是属性名与渲染顺序的唯一事实源；
+两者列数由 ``tests/test_frontline_contract.py`` 断言一致。
+评语列由 ``render.QaOutputBase.parse`` 生成，不需要解析工具。
 """
 
 from __future__ import annotations
-
-import json
 
 # 输入列（与 base.QaInputBase 的构造参数顺序一致）
 INPUT_COLUMNS: tuple = (
@@ -21,9 +24,6 @@ INPUT_COLUMNS: tuple = (
     "评语", "身份标识",
 )
 
-# 输出列：与输入同为 20 列，仅「评语」列内容被替换为结构化 JSON 字符串
-OUTPUT_COLUMNS: tuple = INPUT_COLUMNS
-
 # 输出列顺序的唯一事实源：render.QaOutputBase.__str__ 直接遍历本常量
 OUTPUT_FIELDS: tuple = (
     "op_time", "city_id", "city_name", "county_id", "county_name",
@@ -32,12 +32,3 @@ OUTPUT_FIELDS: tuple = (
     "day_cd", "day_cd_pm", "day_yy", "day_yy_pm",
     "day_slsc", "day_slsc_pm", "comment", "position",
 )
-
-
-def parse_comment(text: str) -> dict:
-    """解析评语列的 JSON 字符串；非法内容返回空 dict（不抛出）。"""
-    try:
-        data = json.loads(text)
-        return data if isinstance(data, dict) else {}
-    except (ValueError, TypeError):
-        return {}

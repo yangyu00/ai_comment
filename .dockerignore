@@ -1,24 +1,18 @@
-# 标准 Dockerfile 已不再 COPY . /app：镜像只提供运行时与依赖，源码、.env、
-# 运行期目录全部由 -v <项目根>:/app 挂卷提供。本文件保留给派生镜像裁剪上下文用。
-# 凭据：包体内 .env 含非占位值的 AC_* 凭据（SFTP 密码与模型 API Key），禁止进镜像；
-# .env.* 一并排除，唯一部署模板 .env.example 例外保留（占位值，可提交）。
+# 仅在「派生镜像按需 build（会 COPY 上下文）」时生效；标准 Dockerfile 不 COPY
+# 任何源码，源码/.env/运行期目录全部由 -v <项目根>:/app 挂卷提供。
+# .env 实配与 .env.* 参考清单不进镜像；唯一部署模板 .env.example 为占位值。
 .env
 .env.*
 !.env.example
 
-# VCS / IDE / CI
 .git
 .github/
-.gitignore
-.idea
 .idea/
 .vscode/
 *.iml
 
-# 缓存 / 字节码 / 本地构建产物
 __pycache__/
 *.py[cod]
-*.pyo
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
@@ -34,6 +28,5 @@ docker_image/
 *.zip
 .DS_Store
 
-# 运行时本地产物（挂在 -v <项目根>:/app 内由应用生成，不进镜像）
 inbox/
 output/

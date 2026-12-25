@@ -15,8 +15,8 @@ from ai_comment.cli import main, parse_args, parse_trigger_date
 from ai_comment.clients import sftp_client
 from ai_comment.config.settings import ConfigurationError, Settings
 from ai_comment.pipeline import fetch as fetch_mod, upload as upload_mod
-from ai_comment.pipeline.generate import PipelineResultError, ai_comment
-from ai_comment.profiles import PROFILE_NAMES, get_profile
+from ai_comment.pipeline.generate import ai_comment
+from ai_comment.profiles import PROFILE_NAMES
 from ai_comment.runtime.scheduler import SequentialTaskScheduler
 
 

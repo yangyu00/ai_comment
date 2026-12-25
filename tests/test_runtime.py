@@ -15,8 +15,9 @@ import unittest
 from ai_comment import cli
 from ai_comment.clients import sftp_client
 from ai_comment.config.settings import Settings
-from ai_comment.pipeline import atomic_io, fetch, upload
-from ai_comment.pipeline.atomic_io import atomic_download, atomic_text_write, part_path
+from ai_comment.common import atomic_io
+from ai_comment.common.atomic_io import atomic_download, atomic_text_write, part_path
+from ai_comment.pipeline import fetch, upload
 from ai_comment.runtime import lock as file_lock
 from ai_comment.runtime.retention import cleanup
 
@@ -204,7 +205,7 @@ class ScheduledLifecycleTest(unittest.TestCase):
 
 
 class AuthenticationException(Exception):
-    """离线替身：类名与 paramiko.AuthenticationException 一致，供异常分型使用。"""
+    """离线替身：注入假 paramiko 模块的 AuthenticationException 属性，供按类型分型。"""
 
 
 class ConnectClassificationTest(unittest.TestCase):
@@ -245,8 +246,40 @@ class ConnectClassificationTest(unittest.TestCase):
                 with self.assertRaises(sftp_client.SftpConnectionError):
                     self._connect(exc)
 
+    def test_auth_subclasses_fail_fast(self):
+        """BadAuthenticationType 等子类由 AuthenticationException 覆盖，不必维护类名白名单。"""
+        class PartialAuthentication(AuthenticationException):
+            pass
+
+        with self.assertRaises(sftp_client.SftpConnectionError):
+            self._connect(PartialAuthentication("partial"))
+
+    def test_class_name_alone_is_not_authoritative(self):
+        """类名字符串不再作判定依据：同名但未注册到 paramiko 模块的异常按可重试处理。"""
+        class AuthenticationException(Exception):
+            pass
+
+        self.assertEqual(AuthenticationException.__name__, "AuthenticationException")
+        with self.assertRaises(sftp_client.RemoteNotReadyError):
+            self._connect(AuthenticationException("renamed by upstream"))
+
+    def test_bad_host_key_is_non_retryable(self):
+        class BadHostKeyException(Exception):
+            pass
+
+        fake = types.ModuleType("paramiko")
+        fake.SSHClient = lambda: self._FakeSSH(BadHostKeyException("host key"))
+        fake.AutoAddPolicy = lambda: object()
+        fake.BadHostKeyException = BadHostKeyException
+        with patch.dict(sys.modules, {"paramiko": fake}):
+            with self.assertRaises(sftp_client.SftpConnectionError):
+                sftp_client.connect({"SFTP_HOSTNAME": "h", "SFTP_PORT": 22,
+                                     "SFTP_USERNAME": "u", "SFTP_PASSWORD": "p"})
+
     def test_remote_not_ready_is_ioerror(self):
         self.assertTrue(issubclass(sftp_client.RemoteNotReadyError, IOError))
+
+
 class AtomicUploadTest(unittest.TestCase):
     class FakeSftp:
         def __init__(self): self.calls = []

@@ -12,8 +12,9 @@ from ai_comment.config import settings as sm
 from ai_comment.config.defaults import PLATFORM_SETTING_DEFAULTS
 from ai_comment.config.settings import PROJECT_ROOT, Settings
 from ai_comment.contract.text_comment_output import TextCommentOutput
-from ai_comment.pipeline import atomic_io, fetch, upload
-from ai_comment.pipeline.generate import PipelineResultError, ai_comment
+from ai_comment.common import atomic_io
+from ai_comment.pipeline import fetch, upload
+from ai_comment.pipeline.generate import ai_comment
 from ai_comment.profiles import PROFILE_NAMES, get_profile
 from ai_comment.profiles.suixiao.contract import SxQaOutput
 from ai_comment.profiles.zhixiao.contract import ZxQaOutput
@@ -75,9 +76,25 @@ class SingleSourceTest(unittest.TestCase):
         self.assertIn(".idea/", gitignore)
 
     def test_layer_directories_exist(self):
-        for layer in ("config", "contract", "pipeline", "prompts", "runtime", "clients"):
+        for layer in ("common", "config", "contract", "pipeline", "prompts",
+                      "runtime", "clients"):
             with self.subTest(layer=layer):
                 self.assertTrue((ROOT / "ai_comment" / layer / "__init__.py").is_file())
+
+    def test_common_layer_does_not_depend_upwards(self):
+        """common 只向下提供原子 IO 口径，不反向引用任何上层。"""
+        source = (ROOT / "ai_comment" / "common" / "atomic_io.py").read_text(encoding="utf-8")
+        self.assertNotIn("ai_comment.pipeline", source)
+        self.assertNotIn("ai_comment.runtime", source)
+        self.assertNotIn("ai_comment.profiles", source)
+
+    def test_runtime_does_not_import_pipeline(self):
+        """原子写已下沉到 common；runtime 不得再反向依赖 pipeline。"""
+        for module in (ROOT / "ai_comment" / "runtime").glob("*.py"):
+            with self.subTest(module=module.name):
+                self.assertNotIn("ai_comment.pipeline", module.read_text(encoding="utf-8"))
+        self.assertFalse((ROOT / "ai_comment" / "pipeline" / "atomic_io.py").exists())
+        self.assertTrue((ROOT / "ai_comment" / "common" / "atomic_io.py").is_file())
 
     def test_profile_names_derive_from_single_registry(self):
         from ai_comment import profiles

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from ai_comment.profiles.frontline.columns import OUTPUT_FIELDS, parse_comment
+from ai_comment.profiles.frontline.columns import OUTPUT_FIELDS
 from ai_comment.contract.normalize import normalize_null
 from ai_comment.profiles.frontline.render import QaOutputBase
 from ai_comment.profiles.frontline.prompts import QaInput
@@ -24,11 +24,6 @@ class ContractToolsTest(unittest.TestCase):
         self.assertEqual(normalize_null("NULL"), "")
         self.assertEqual(normalize_null("null"), "")
         self.assertEqual(normalize_null("聊城"), "聊城")
-
-    def test_parse_comment(self):
-        self.assertEqual(parse_comment('{"a": 1}'), {"a": 1})
-        self.assertEqual(parse_comment("not-json"), {})
-        self.assertEqual(parse_comment("[1,2]"), {})
 
     def test_output_renders_in_single_contract_order(self):
         self.assertEqual(len(OUTPUT_FIELDS), 20)

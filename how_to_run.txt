@@ -6,8 +6,9 @@ ai_comment 容器运行说明
   唯一事实源：包体内文件。下文路径/依赖名/命令全部以包体内文件为准。
 
   包体判定：Python >= 3.11 的批处理常驻服务，入口 python3 -m ai_comment（ai_comment/__main__.py、
-  cli.py）；依赖唯一事实源 requirements.txt：aiohttp>=3.8,<4 / paramiko>=2.12,<4
-  （TSV 读取用标准库 csv）；pyproject.toml 用 dynamic 读取 ai_comment/__init__.py 的
+  cli.py）；依赖唯一事实源 requirements.txt：aiohttp==3.13.5 / paramiko==3.5.1
+  （精确锁定，避免异常类型随依赖升级漂移；TSV 读取用标准库 csv）；
+  pyproject.toml 用 dynamic 读取 ai_comment/__init__.py 的
   __version__=0.8.0。
   cli.py 提供 --once / --spec / --cleanup-only / --check / --profile / --env-file /
   --no-env-file / --log-level；常驻用 asyncio.gather 同时调度 AC_PROFILES 的全部业务线
@@ -95,7 +96,11 @@ ai_comment 容器运行说明
     IMAGE / CONTAINER_NAME / WORKING_DIR / PROJECT_ROOT_OVERRIDE / DETACH /
     SECCOMP_OPT / TZ / STARTUP_CHECK_SECONDS / AC_RUN_LOG /
     RUN_LOG_MAX_BYTES / RESTART_POLICY / DOCKER_LOG_LIMIT /
-    DOCKER_LOG_MAX_SIZE / DOCKER_LOG_MAX_FILE / AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD
+    DOCKER_LOG_MAX_SIZE / DOCKER_LOG_MAX_FILE / AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD /
+    AI_COMMENT_ENV_FILE
+    AI_COMMENT_ENV_FILE=/app/custom.env ./run.sh   # 自定义 .env 路径，run.sh 注入 -e；
+                                                  # CLI 与 HEALTHCHECK 共用路径解析点，
+                                                  # 状态目录不会分叉。--env-file 仅当前 CLI 进程有效
     STARTUP_CHECK_SECONDS=0 ./run.sh   # 关闭启动后秒退自检
     RESTART_POLICY=no ./run.sh         # 关闭长驻容器自动拉起
     DOCKER_LOG_LIMIT=0 ./run.sh        # daemon 非 json-file 驱动时关闭 --log-opt
@@ -166,9 +171,12 @@ ai_comment 容器运行说明
     基础镜像 python:3.12-slim，需 apt 装 tzdata、pip 装 requirements.txt。
   路径 B｜自包含归档（docker save / Image Spec v1.2）：
     适用：离线内网、镜像仓库不可达、要求 load 后无需拉基础镜像/无需联网装依赖即可 run。
-      docker load -i ai_comment-selfcontained.tar     # 仓库标签 ai_comment:runtime-selfcontained
-      docker image inspect ai_comment:runtime-selfcontained
-      ./run.sh
+      docker load -i ai_comment-selfcontained.tar     # 归档标签 ai_comment:selfcontained
+      docker image inspect ai_comment:selfcontained
+      IMAGE=ai_comment:selfcontained ./run.sh
+    两条路径产物内容不同，标签刻意分开：路径 A 的 ai_comment:runtime-selfcontained
+    只含 Python 运行时与依赖，路径 B 的 ai_comment:selfcontained 自带运行时。
+    run.sh 默认 IMAGE 对应路径 A；用路径 B 必须显式指定 IMAGE，避免误用。
     归档获取渠道 / 责任人占位：`<镜像交付责任人>`；仓库不附带，由部署环境提供。属外部依赖。
     归档镜像须保留 python3 可执行能力，使 HEALTHCHECK 的
     `python3 -m ai_comment.runtime.healthcheck` 能读到挂卷内的状态模块。
@@ -196,6 +204,7 @@ ai_comment 容器运行说明
     ./run.sh cli --check --profile suixiao
     ./run.sh exec python3 -c 'import aiohttp,paramiko;print("deps ok")'
     ./run.sh test                        # 离线回归（挂卷口径下应全部 OK）
+    python3 scripts/alert_status.py      # 编排层告警：按业务线读状态文件，异常返回 1
     ./run.sh logs / less output/run.log  # 秒退排查
     docker inspect -f '{{.State.Health.Status}} {{.State.Status}}' ai_comment
   外部依赖（SFTP 主机、OpenAI 兼容模型服务）不可达时，--once 全链路业务接口无法
@@ -205,7 +214,9 @@ ai_comment 容器运行说明
   可达性；状态目录与各线 Settings.local_output_dir 同源，随 AC_LOCAL_OUTPUT_DIR 走；
   批次结果看 output/.batch.<线>.status 的 last_result / consecutive_failures）。
   常驻批次失败不退出进程，退出码 3 与 RestartCount 不适用于这条链路；编排层应
-  按状态文件的 last_failure_at / consecutive_failures 与心跳陈旧判告警。
+  按状态文件的 last_failure_at / consecutive_failures 与心跳陈旧判告警，可直接
+  调用 scripts/alert_status.py（--root 可显式指定项目根，--max-consecutive 调阈值）。
+  该脚本与 HEALTHCHECK 共用状态目录解析口径，不另猜路径。
 
 8. 常见问题 Q&A（含验证方式）
 -----------------------------

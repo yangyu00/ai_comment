@@ -12,7 +12,7 @@ import logging
 import os
 
 from ai_comment.clients import sftp_client
-from .atomic_io import is_cancelled
+from ai_comment.common.atomic_io import is_cancelled
 
 logger = logging.getLogger(__name__)
 

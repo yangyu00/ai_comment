@@ -12,16 +12,16 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 分层 | 平台层 `config / contract / pipeline / prompts / runtime / clients` 六层 + `profiles/` 三条业务线；依赖单向 |
+| 分层 | 平台层 `common / config / contract / pipeline / prompts / runtime / clients` 七层 + `profiles/` 三条业务线；`common` 提供共用原子 IO，保证 `pipeline` 与 `runtime` 只向下依赖 |
 | 业务线 | `profiles/frontline`、`profiles/suixiao`、`profiles/zhixiao` 目录平级，各自持有提示词、契约与差异补丁，共用全部平台能力；常驻启动后三条并行调度并各自异常隔离 |
 | 配置 | dataclass 字段默认值直接引用 `config/defaults.py` 的 `PLATFORM_SETTING_DEFAULTS` 单源；业务差异由各业务线 `SETTING_DEFAULTS` 补丁给出；**命名/调度等契约键不可被同名环境变量覆盖**（三条线共用一份 env，覆盖会串线），只有平台级键接受覆盖；声明表只写键名与类型；无全局单例，实例由 `cli` 显式下传 |
 | 项目根 | `AC_PROJECT_ROOT` 显式指定优先，否则为模块导入时工作目录（`Path.cwd()`）；容器 `-w /app`，裸机在项目根运行 |
-| 依赖 | `requirements.txt` 为唯一事实源，带主版本上界，运行时仅 aiohttp / paramiko，TSV 读取用标准库 csv；`pyproject.toml` 动态读取依赖与版本；镜像只装依赖，源码由 `-v <项目根>:/app` 挂卷提供 |
+| 依赖 | `requirements.txt` 为唯一事实源，精确锁定版本（aiohttp / paramiko），避免异常类型随依赖升级漂移；TSV 读取用标准库 csv；`pyproject.toml` 动态读取依赖与版本；镜像只装依赖，源码由 `-v <项目根>:/app` 挂卷提供 |
 | 数据契约 | 平台 `contract/` 只管空值口径、宽松评语解析与单段纯文本评语输出基类；列数、渲染与输出行分别由各业务线 `profiles/<name>/` 持有 |
 | 提示词 | 平台 `prompts/` 只留 `PromptPackage` / `PromptRegistry` 抽象；frontline 的 ai01/ai02 等具体文案与阈值下沉到业务线目录 |
 | 评级口径 | `RatingRules` 的**三张**阈值表同时驱动评级代码、系统提示词的服务/销售/转型规则与示例措辞 |
 | 原子性 | 输入 / 输出均用带 PID 的 `.part` 原子写，远端回传也用 `.part` + rename；并发实例不互覆盖，异常均清理半成品 |
-| 客户端 | `clients/` 集中外部 IO；paramiko 连接/信道带超时且异常分型（认证/参数/信道类快速失败，DNS 抖动、超时、拒连、文件未就绪可重试），aiohttp 整批次复用会话，按 `AC_MODEL_CONCURRENCY` 配额与 `output/` 下 token 文件的跨进程总闸限流（常驻与补跑容器共享） |
+| 客户端 | `clients/` 集中外部 IO；paramiko 连接/信道带超时且异常分型（认证/参数/信道类快速失败，DNS 抖动、超时、拒连、文件未就绪可重试），aiohttp 整批次复用会话，块内按 `AC_MODEL_CONCURRENCY` 限流、分块级取一次 `output/` 下 token 文件的跨进程配额（常驻与补跑容器共享，避免每条请求一次 flock） |
 | 调度 | `runtime/scheduler.py` 顺序调度；`cli.run_all_scheduled` 用 `asyncio.gather` 并行常驻全部启用业务线，每线由 `_supervise_profile` 单独监督，异常只重启该线；锁按业务线隔离 |
 | 磁盘有界 | 启动前 / `--cleanup-only` 由 `retention.cleanup_many()` **一次扫描覆盖全部业务线命名契约**，常驻每次批次结束后由 `cleanup()` 按线隔离执行；活跃 `.part/.tmp` 有 1 小时保护 |
 | 日志与退出码 | `runtime/logging_conf.py` 唯一格式定义处；0 成功、2 配置/连接错（含 .env 读取失败，沿 `BatchFailedError.cause` / `__cause__` 链判定）、3 运行失败（带 traceback）；常驻批次失败不退出进程，另由 `.batch.<线>.status` 暴露 |
@@ -85,18 +85,21 @@
 │   │   ├── frontline/                   # columns / base / render / text / prompts + 差异补丁
 │   │   ├── suixiao/                     # contract / text + 差异补丁
 │   │   └── zhixiao/                     # contract / text + 差异补丁
-│   ├── pipeline/                        # fetch.py / generate.py / upload.py / atomic_io.py
+│   ├── common/                          # atomic_io.py（共用原子写/下载/取消判定）
+│   ├── pipeline/                        # fetch.py / generate.py / upload.py
 │   ├── runtime/                         # scheduler / retention / logging_conf / lock / status / healthcheck / model_quota
 │   └── clients/                         # model_client.py / sftp_client.py
 ```
 
-依赖方向：`cli` → `profiles` / `pipeline` / `runtime` → `clients` / `contract` / `config`；`config/settings.py` 仍从 `profiles` 取业务线注册表与差异补丁，但平台公共默认在 `config/defaults.py`，`profiles` 不持有也不反向依赖 `config`。业务线目录只被 `profiles` 注册表加载，业务线之间不互相引用私有契约（共用的宽松解析与单段评语输出基类在 `contract/`）；外部 IO 只集中在 `clients/`，便于测试注入假客户端。
+依赖方向：`cli` → `profiles` / `pipeline` / `runtime` → `common` / `clients` / `contract` / `config`；`common` 不反向引用任何上层，由 `tests/test_config_sources.py` 断言；`config/settings.py` 仍从 `profiles` 取业务线注册表与差异补丁，但平台公共默认在 `config/defaults.py`，`profiles` 不持有也不反向依赖 `config`。业务线目录只被 `profiles` 注册表加载，业务线之间不互相引用私有契约（共用的宽松解析与单段评语输出基类在 `contract/`）；外部 IO 只集中在 `clients/`，便于测试注入假客户端。
 
 ---
 
 ## 4. 配置
 
 启动顺序固定为 `configure_logging → apply_env_file → resolve_profiles → 逐业务线 Settings.from_env(profile=...) → validate`。进程环境变量优先于 `.env`；`.env` 只在启动时读一次，读取异常归退出码 2；日志只打印键名不打印值。`Settings` 实例由 `cli` 显式传给 `run()`，再由 `transport_config()` 投影成任务字典，任务侧不读环境变量、不读全局单例。
+
+**.env 路径单源**：`config/env.py::env_file_path()` 是唯一解析点（`AI_COMMENT_ENV_FILE` 优先，否则 `PROJECT_ROOT/.env`）。容器常驻部署用 `AI_COMMENT_ENV_FILE` 指定自定义路径，`run.sh` 会把它注入 `-e`，使 `HEALTHCHECK` 短命进程与 CLI 读到同一份状态目录口径；`--env-file` 只影响当前 CLI 进程，适合一次性自检 / 补跑。两者不再各自猜一份路径。
 
 `Settings.from_env()` 先调 `reject_contract_overrides()`：env 中一旦出现业务线契约键（如 `AC_INPUT_PREFIX` / `AC_UPDATE_HOUR`），立即抛 `ConfigurationError` 归退出码 2，并指明应改 `profiles/<业务线>/__init__.py` 的 `SETTING_DEFAULTS`。这样「三条线共用一份 env」不会把某条线的命名/调度值强加给另外两条；契约键出现空串不算显式覆盖。
 
@@ -126,7 +129,7 @@
 | 调度 | `AC_UPDATE_HOUR` / `AC_UPDATE_MINUTE` / `AC_UPDATE_SECOND` | 19 / 55 / 0 | 每日唤起时刻 **[契约]** |
 | 调度 | `AC_UPDATE_DAY_OF_MONTH` | 空 | 空=每天；1–31=每月特定日 **[契约]** |
 | 调度 | `AC_DELAY_SECOND` | 300 | 批次触发时间 = 调度时刻 + 本值 **[契约]** |
-| 业务 | `AC_TYPE_IDS` | `1,2,3` | 允许处理的身份标识，逗号分隔；不在其中的行跳过并记日志 **[契约]** |
+| 业务 | `AC_TYPE_IDS` | `1,2,3`（frontline） | 允许处理的身份标识集合，由本线差异补丁给出；不在其中的行跳过并记日志 **[契约]**，不接受同名覆盖 |
 | 业务 | `AC_BATCH_SIZE` | 12 | 模型并发分块行数 |
 | 命名 | `AC_INPUT_PREFIX` / `AC_OUTPUT_PREFIX_CSV` / `AC_FILE_MAIN_SUFFIX` | F09219 / WA0285 / csv | 下游按位置解析，勿随意改；清理规则自动跟随 **[契约]** |
 | 命名 | `AC_INPUT_SUFFIX` / `AC_OUTPUT_SUFFIX` | 空 / 空 | 空=回落 `AC_FILE_MAIN_SUFFIX`；suixiao/zhixiao 预设输入 `AVL` **[契约]** |
@@ -216,7 +219,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 三条业务线各有一套契约，分别由 `profiles/<name>/` 持有；平台层共用空值归一化口径、宽松评语解析口径与单段纯文本评语输出基类，不规定列数。本节先给出 frontline 的 20 列契约。
 
-输入 / 输出均为 **Tab 分隔、无表头、UTF-8、固定 20 列** 的 TSV，后缀是 `.csv`，不要按逗号解析。列顺序唯一定义在 `profiles/frontline/columns.py::OUTPUT_FIELDS`（`INPUT_COLUMNS` / `OUTPUT_COLUMNS` 同序），`QaOutputBase.__str__` 直接遍历该常量：
+输入 / 输出均为 **Tab 分隔、无表头、UTF-8、固定 20 列** 的 TSV，后缀是 `.csv`，不要按逗号解析。列顺序唯一定义在 `profiles/frontline/columns.py::OUTPUT_FIELDS`（`INPUT_COLUMNS` 中文列名与之同序），`QaOutputBase.__str__` 直接遍历该常量：
 
 | # | 字段 | 说明 |
 | --- | --- | --- |
@@ -235,7 +238,7 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 
 空值记号 `\N` / `NULL` / `null` 归一化为 `""`（平台公共 `contract/normalize.py::normalize_null`，三条业务线共用），由 `pipeline/generate.py` 在读取层对每一列生效；读取层用标准库 `csv` 按 Tab 解析、不做 NA 推断，输出不会出现 `nan`。文件命名由 `Settings` 路径工厂统一生成：`F09219{YYYYMMDD}000000.csv` → `WA0285{YYYYMMDD}000000.csv`，`transport_config()` 把四个已解析路径下发给任务。
 
-列顺序常量 `OUTPUT_FIELDS` 的 20 个属性名按位置依次为：`op_time`、`city_id`、`city_name`、`county_id`、`county_name`、`channel_id`、`channel_name`、`recopid`、`day_dx`、`day_dx_pm`、`day_wt`、`day_wt_pm`、`day_cd`、`day_cd_pm`、`day_yy`、`day_yy_pm`、`day_slsc`、`day_slsc_pm`、`comment`、`position`；`INPUT_COLUMNS` 的中文列名与之按位置一一对应（`OUTPUT_COLUMNS = INPUT_COLUMNS`）。`QaInputBase.__init__` 用 `zip(OUTPUT_FIELDS, values)` 绑定属性，`QaOutputBase.__str__` 按同一常量顺序 `join`，`get_ranking()` 读取 `day_dx_pm` / `day_wt_pm` / `day_cd_pm` / `day_yy_pm` / `day_slsc_pm` 生成排名 JSON，`get_pre_comment()` 读取同组字段生成预评级文本。
+列顺序常量 `OUTPUT_FIELDS` 的 20 个属性名按位置依次为：`op_time`、`city_id`、`city_name`、`county_id`、`county_name`、`channel_id`、`channel_name`、`recopid`、`day_dx`、`day_dx_pm`、`day_wt`、`day_wt_pm`、`day_cd`、`day_cd_pm`、`day_yy`、`day_yy_pm`、`day_slsc`、`day_slsc_pm`、`comment`、`position`；`INPUT_COLUMNS` 的中文列名与之按位置一一对应，列数一致性由 `tests/test_frontline_contract.py` 断言。`QaInputBase.__init__` 用 `zip(OUTPUT_FIELDS, values)` 绑定属性，`QaOutputBase.__str__` 按同一常量顺序 `join`，`get_ranking()` 读取 `day_dx_pm` / `day_wt_pm` / `day_cd_pm` / `day_yy_pm` / `day_slsc_pm` 生成排名 JSON，`get_pre_comment()` 读取同组字段生成预评级文本。
 
 ### suixiao 业务线的 4 列契约
 
@@ -266,11 +269,11 @@ DETACH=0 ./run.sh schedule        # 前台实时日志
 ## 7. 核心机制
 
 - **静态提示词注册**：平台 `prompts/` 只提供 `PromptPackage` / `PromptRegistry` 抽象，不持有业务注册实例；`profiles/frontline/prompts.py` 静态构造 ai01 / ai02 并注册到本业务线私有的注册中心，无 `pkgutil` 扫描、无按文件路径 `exec_module`。三张 `RatingRules` 阈值表同时驱动评级代码与系统提示词（含服务能力三档与示例措辞），其余文案冻结不动；新增一类人员只需在业务线内给出新阈值并注册。三张表按 `(上限比例, 后缀词)` 升序：ai01 的 `sales_breaks` 为 (0.3, 卓越) / (0.5, 良好) / (0.9, 一般且有待提升) / (1.0, 有待提升)，`tc_breaks` 为 (0.3, 突出) / (0.7, 一般) / (1.0, 较弱)，`service_breaks` 为 (0.3, 高效) / (0.7, 稳定但效率有待提升) / (1.0, 效率有待提升)；ai02 依次为 (0.3, 卓越) / (0.5, 良好) / (0.8, 一般) / (1.0, 有待提升)、(0.3, 突出) / (0.8, 一般) / (1.0, 较弱)、(0.3, 高效) / (0.7, 稳定) / (1.0, 效率有待提升)。`tc_high` / `tc_low` 取 `tc_breaks` 前两项的上限比例，`render_sys_prompt(rules)` 以 `int(round(value * 100))` 把比例换成百分数填入模板。
-- **配置贯通与契约守卫**：`cli.main()` 用 `resolve_profiles()` 得到启用集合，为每条业务线构造一个 `Settings` 实例组成 `settings_map` 显式下传；三份实例共享同一份 env，但 `reject_contract_overrides()` 拒绝命名/调度类契约键的覆盖，差异补丁不会被串线；`transport_config()` 按该线预设生成任务字典（含 `MAX_EMPTY_COMMENT_RATIO`，无第二处默认值）；`make_model_api(config)` 由运行时配置构造批次级 `ModelClient`，复用一个 `aiohttp` 会话、按 `cli` 下发的跨进程配额（`runtime/model_quota.py`，上限取各线 `AC_MODEL_CONCURRENCY` 最大值，常驻与补跑容器共享 token）限流并按 `AC_MODEL_MAX_RETRIES` 退避重试，结构异常降级为空串、重试耗尽记 ERROR 后降级。
-- **原子写、行数校验与远端原子回传**：输入用 `atomic_io.atomic_download`、输出用 `atomic_text_write`，均先写**带 PID** 的 `.part` 再 `os.replace`；`sftp_client.upload` 同样先 put 到远端 `.part`，取消检查通过后才 rename 成正式远端名，超时取消的残留线程不会留下半截文件。输出校验「应处理行数 == 实际写出行数」后替换；**无可处理行直接判失败**，不落 0 字节正式产物；异常删除 `.part` 并上抛，`sftp_put` 拒绝回传缺失或空结果。
+- **配置贯通与契约守卫**：`cli.main()` 用 `resolve_profiles()` 得到启用集合，为每条业务线构造一个 `Settings` 实例组成 `settings_map` 显式下传；三份实例共享同一份 env，但 `reject_contract_overrides()` 拒绝命名/调度类契约键的覆盖，差异补丁不会被串线；`transport_config()` 按该线预设生成任务字典（含 `MAX_EMPTY_COMMENT_RATIO`，无第二处默认值）；`make_model_api(config)` 由运行时配置构造批次级 `ModelClient`，复用一个 `aiohttp` 会话、按 `AC_MODEL_CONCURRENCY` 做进程内限流，跨进程配额（`runtime/model_quota.py`，上限取各线最大值，常驻与补跑容器共享 token）由 `generate._batch_query` 在**每个分块获取一次**，不再逐条请求抢锁；并按 `AC_MODEL_MAX_RETRIES` 退避重试，结构异常降级为空串、重试耗尽记 ERROR 后降级。
+- **原子写、行数校验与远端原子回传**：输入用 `common.atomic_io.atomic_download`、输出用 `atomic_text_write`，均先写**带 PID** 的 `.part` 再 `os.replace`；`sftp_client.upload` 同样先 put 到远端 `.part`，取消检查通过后才 rename 成正式远端名，超时取消的残留线程不会留下半截文件。输出校验「应处理行数 == 实际写出行数」后替换；**无可处理行直接判失败**，不落 0 字节正式产物；异常删除 `.part` 并上抛，`sftp_put` 拒绝回传缺失或空结果。
 - **失败可观测与异常隔离**：任务异常由调度器转 `BatchFailedError`，`schedule_at` 记录后上抛，经 `_supervise_profile` 捕获：只按退避重启该业务线，其它线照常运行，CLI 不再因单线失败结束整个进程；重启后从下一次唤起开始，**不自动补跑失败批次**，补跑请用 `--once`。`_run_batch_cycle` 在开始 / 进行中 / 收尾写 `output/.batch.<线>.status`（`phase`、`heartbeat_at`、`last_result`、`last_failure_at`、`last_error`、`consecutive_failures`），`HEALTHCHECK` 据此判定卡死，编排层按业务线读状态文件告警；状态写入 best-effort，不影响批次结果。监督退避在稳定运行 `SUPERVISOR_RESET_SECONDS` 后复位，启动补跑由进程内 `_CATCH_UP_ATTEMPTED` 保证同一窗口只尝试一次。容器 `--restart unless-stopped` 仍是整个进程崩溃时的最后兜底。空评语比例超标同样走失败通路，不再出现「全空评语 + 退出码 0」。
-- **并行调度与双重互斥**：`cli.run_all_scheduled` 用 `asyncio.gather` 为每条启用业务线起一个监督循环，各线按自己的 `update_hour` / `update_day_of_month` 独立唤起；`cli.run_scheduled` 把 `batch_status.record_heartbeat` 作为 `schedule_at` 的空闲心跳回调下发，等待期按 `AC_STATUS_HEARTBEAT_SECONDS` 分片刷新状态文件（批次期仍由 `_heartbeat_loop` 刷新），HEALTHCHECK 不会在两次唤起之间因心跳陈旧误判不健康；进程内 `asyncio.Lock`（`cli._lock_for`）与 `runtime/lock.py` 的 `fcntl` 锁（锁文件 `output/.batch.<业务线>.lock`）**都按业务线隔离**，因此三条互不阻塞、同一线跨进程仍互斥。常驻调度与 `--once` 补跑同线共用这套锁；锁三态为「拿到 fd / `None` 被占用 / `UNSUPPORTED` 无跨进程锁」，常驻遇占用跳过本次，补跑遇占用抛 `BatchLockError` 明确失败。取数 / 回传与 `schedule_at` 唤醒后复核墙上钟（应对休眠恢复、NTP 跳变、VM 挂起）；`asyncio.wait_for` 上限由 `compute_batch_budget()` 给出 = 等待触发 + 取数（轮询 + `SFTP_ATTEMPT_IO_OVERHEAD` 单次 IO 上界）+ 回传重试预留 + 余量，并保证不侵占下一次唤起；取数另收 `FETCH_DEADLINE`（= 上限扣除回传预留与余量），在截止前主动收尾，不会在最后一次重试前被外层掐断。超时/取消时设置 `CANCEL_EVENT`，由 `atomic_io.is_cancelled` 统一判定，阻止 `to_thread` 里尚未启动的 SFTP IO 开工、阻止残留线程把远端 `.part` 落为正式名（已启动的同步调用无法中断，由 PID 级 `.part` 与保留期清理兜底）。
-- **网络超时与异常分型**：`clients/sftp_client.py` 为连接、banner、认证与信道设置超时；`connect()` 的 `_classify_connect_error()` 把认证 / 参数 / 信道类异常归为 `SftpConnectionError`（立即上抛、CLI 归退出码 2、不空转轮询），把 DNS 抖动、连接被拒、超时、EOF 等可自愈故障归为 `RemoteNotReadyError`（IOError），由取数与回传侧按各自预算平稳重试。`cli._classify_failure()` 沿 `BatchFailedError.cause` / `__cause__` 链识别被包装的连接类根因，保证「承诺的退出码 2」在真实调用链上成立。取数侧只对 `IOError` 类未就绪故障轮询，编程类异常直接上抛，不再伪装成「文件未就绪」空转；同步调用仍走 `asyncio.to_thread`。
+- **并行调度与双重互斥**：`cli.run_all_scheduled` 用 `asyncio.gather` 为每条启用业务线起一个监督循环，各线按自己的 `update_hour` / `update_day_of_month` 独立唤起；`cli.run_scheduled` 把 `batch_status.record_heartbeat` 作为 `schedule_at` 的空闲心跳回调下发，等待期按 `AC_STATUS_HEARTBEAT_SECONDS` 分片唤醒（批次期仍由 `_heartbeat_loop`），`record_heartbeat` 落盘按 `stale_seconds / 3` 降频，避免三线常驻每 60s 各做一次原子替换写；HEALTHCHECK 不会在两次唤起之间因心跳陈旧误判不健康；进程内 `asyncio.Lock`（`cli._lock_for`）与 `runtime/lock.py` 的 `fcntl` 锁（锁文件 `output/.batch.<业务线>.lock`）**都按业务线隔离**，因此三条互不阻塞、同一线跨进程仍互斥。常驻调度与 `--once` 补跑同线共用这套锁；锁三态为「拿到 fd / `None` 被占用 / `UNSUPPORTED` 无跨进程锁」，常驻遇占用跳过本次，补跑遇占用抛 `BatchLockError` 明确失败。取数 / 回传与 `schedule_at` 唤醒后复核墙上钟（应对休眠恢复、NTP 跳变、VM 挂起）；`asyncio.wait_for` 上限由 `compute_batch_budget()` 给出 = 等待触发 + 取数（轮询 + `SFTP_ATTEMPT_IO_OVERHEAD` 单次 IO 上界）+ 回传重试预留 + 余量，并保证不侵占下一次唤起；取数另收 `FETCH_DEADLINE`（= 上限扣除回传预留与余量），在截止前主动收尾，不会在最后一次重试前被外层掐断。超时/取消时设置 `CANCEL_EVENT`，由 `atomic_io.is_cancelled` 统一判定，阻止 `to_thread` 里尚未启动的 SFTP IO 开工、阻止残留线程把远端 `.part` 落为正式名（已启动的同步调用无法中断，由 PID 级 `.part` 与保留期清理兜底）。
+- **网络超时与异常分型**：`clients/sftp_client.py` 为连接、banner、认证与信道设置超时；`connect()` 的 `_classify_connect_error()` 按异常类型（而非类名字符串）把认证 / 参数 / 信道类异常归为 `SftpConnectionError`（立即上抛、CLI 归退出码 2、不空转轮询），把 DNS 抖动、连接被拒、超时、EOF 等可自愈故障归为 `RemoteNotReadyError`（IOError），由取数与回传侧按各自预算平稳重试。`cli._classify_failure()` 沿 `BatchFailedError.cause` / `__cause__` 链识别被包装的连接类根因，保证「承诺的退出码 2」在真实调用链上成立。取数侧只对 `IOError` 类未就绪故障轮询，编程类异常直接上抛，不再伪装成「文件未就绪」空转；同步调用仍走 `asyncio.to_thread`。
 - **回传重试与预算对称**：`pipeline/upload.py` 按 `UPLOAD_RETRY_TIMES` / `UPLOAD_INTERVAL_SECONDS` 重试连接暂不可用与传输中断（`IOError`），认证/信道类 `SftpConnectionError` 不重试并沿 `__cause__` 链保持退出码 2；批次已取消不重试、不落正式远端名。`sftp_client.upload` 在 `put` 失败时先清理远端 `.part`，避免残留占用重试名。
 - **月度窗口启动补跑**：`cli._catch_up_if_missed()` 仅对按月调度的业务线生效，且同进程同一业务线只尝试一次（`_CATCH_UP_ATTEMPTED` 内存集合，进程重建后重新生效），判据为「当前时刻已过本月 `update_day_of_month` 对应的触发时刻（含 `AC_DELAY_SECOND`）、迟到不超过 3 天、且本线命名契约对应的本地产物不存在」，命中则调用 `_run_batch_cycle()` 立即补跑一次。不引入 last_run 文件 / 状态机，产物由保留期清理按文件内日期回收、下月自动失效；`AC_CATCH_UP_ON_START=false` 可关闭。日线由 `schedule_at` 次日自然唤起，不做补跑。
 - **列数契约收口**：三条业务线在 `build_profile()` 声明 `input_column_count`（20 / 4 / 3，由各自列常量派生），`transport_config()` 下发 `EXPECTED_INPUT_COLUMNS`，`pipeline/generate.py` 读取层统一校验并抛 `PipelineResultError`；frontline 不再靠 `zip` 静默截断多出的列。读取层的输入句柄用 `with` 管理，异常路径也关闭（常驻不逐批次泄漏文件描述符）。
@@ -296,6 +299,8 @@ python -m unittest discover -s tests -v
 
 可判定的成功信号：`python -m ai_comment --check` 为**三条启用业务线各打印一行**「配置自检通过：业务线 …」后返回 0，不创建目录、不做清理、不连外部服务；`python -m ai_comment` 常驻启动打印「同时运行 3 条业务线」并逐行列出各自唤起时刻；`python -m unittest discover -s tests -v` 全离线通过；批次执行时调度器按 `sftp_get` → `ai_comment` → `sftp_put` 顺序打印「任务完成」并以「批次 {YYYY-MM-DD} 执行完成：成功 3」结束，`sftp_put` 打印「传输 … 完成」，CLI 最终返回退出码 0；退出码 2 为配置 / 连接类错误、3 为运行失败（带 traceback）。
 
+**自动化与告警闭环**：`.github/workflows/ci.yml` 在 push / PR 上跑依赖安装、字节码编译、离线回归与 `--check` 自检；编排层按业务线告警用 `python3 scripts/alert_status.py`（退出码 1 表示存在告警），与 `HEALTHCHECK` 共用同一套状态目录解析口径。
+
 ---
 
 ## 9. 审阅提示与工程边界
@@ -305,10 +310,10 @@ python -m unittest discover -s tests -v
 - **版本基线**：当前版本 `0.8.0`，唯一事实源为 `ai_comment/__init__.py` 的 `__version__`，`pyproject.toml` 通过 `tool.setuptools.dynamic` 读取；版本变更与整改历史不另设文件，以本 README 与 `tests/` 断言为准。
 - **输出无表头**：下游按 20 列定长位置解析，字段顺序不可调整；frontline 契约常量的顺序由 `test_frontline_contract.py` 严格断言。
 - **异常策略与月度窗口**：`--once` 批次失败以退出码 3 与 traceback 暴露；**常驻模式批次失败不退出进程**，由状态文件与编排层告警（默认不整体 unhealthy，避免重启打断其它业务线）；三条业务线并行且异常隔离，监督循环**重启后仍不补跑失败批次**。月度 suixiao 的轮询间隔部分约 20.83 天、含 IO 上界与回传预留的批次总预算约 21.72 天、唤起周期按最短月 28 天，`schedule_at` 本身没有「错过即补跑」语义；现由 `AC_CATCH_UP_ON_START` 在**进程启动时**按「窗口刚过触发时刻 + 迟到 ≤3 天 + 本月产物缺失」补跑一次（同进程只尝试一次），覆盖窗口内崩溃/重启的常见情形。超过 3 天的旧窗口、或窗口内失败但进程始终未重启，仍需自行 `--once` 补跑（或编排层按非零退出 / RestartCount 告警），可用 `AC_PROFILES` 临时停用其它线。
-- **并发基线**：三条业务线共享同一份凭据、`inbox/` 与 `output/`，但文件名前缀各不同，产物不冲突；锁按业务线隔离，A 线在跑不挡 B 线补跑。命名/调度类键属业务线契约，不可通过同名覆盖跨线定制；平台级键的覆盖对三条实例同时生效。模型并发由 `AC_MODEL_CONCURRENCY` 给出每线配额，另由 `cli` 下发的 `runtime/model_quota.py` 跨进程配额统一限流（上限取各线配额最大值，token 文件在共享 `output/` 下，常驻与补跑容器共用 12 个名额），**批次取消后已启动的同步 IO 仍无法中断**；现在 `finally` 在释放 fcntl 锁前额外等待 `AC_CANCEL_GRACE_SECONDS`，靠 PID 级 `.part`、取消判定（`atomic_download` 在 `os.replace` 前复查）与按业务线归属的残留保护兜底；远端 `.part` 残留不由本地清理回收，需远端侧保留策略处理；若部署要求零重叠窗口，需在编排层追加批次级栅栏。
+- **并发基线**：三条业务线共享同一份凭据、`inbox/` 与 `output/`，但文件名前缀各不同，产物不冲突；锁按业务线隔离，A 线在跑不挡 B 线补跑。命名/调度类键属业务线契约，不可通过同名覆盖跨线定制；平台级键的覆盖对三条实例同时生效。模型并发由 `AC_MODEL_CONCURRENCY` 给出每线配额，另由 `cli` 下发的 `runtime/model_quota.py` 跨进程配额在分块级限流（上限取各线配额最大值，token 文件在共享 `output/` 下，常驻与补跑容器共用 12 个名额），**批次取消后已启动的同步 IO 仍无法中断**；现在 `finally` 在释放 fcntl 锁前额外等待 `AC_CANCEL_GRACE_SECONDS`，靠 PID 级 `.part`、取消判定（`atomic_download` 在 `os.replace` 前复查）与按业务线归属的残留保护兜底；远端 `.part` 残留不由本地清理回收，需远端侧保留策略处理；若部署要求零重叠窗口，需在编排层追加批次级栅栏。
 - **取数连接不做长连接复用**：`pipeline/fetch.py::_fetch_once` 每次轮询新建 paramiko 连接（connect → open_sftp → stat/get → close），月度线 `AC_RETRY_TIMES=500` 理论最多 500 次握手。刻意不复用：轮询间隔 600s / 3600s，长空闲连接易被服务端或中间设备静默断开，复用需叠加探活与重连状态，且会让异常绕过 `_classify_connect_error()` 的分型契约（认证类快速失败 / 临时故障可重试）；收益集中在「上游持续不产出文件」的病态场景，而那正是最需要每次重新探活的场景。成功路径只握手一次，握手成本已由 `SFTP_ATTEMPT_IO_OVERHEAD` 计入批次预算。
 - **依赖上界**：`requirements.txt` 固定主版本上界，避免构建时拉到跨大版本依赖；升级需先跑离线回归。尚未引入 lock / 哈希文件，构建结果仍依赖 PyPI 解析，如部署要求逐字节可复现，需在部署流程补 `pip-compile` 产物。
-- **无监听端口**：本项目无 HTTP server，`AC_SFTP_PORT` 与 `AC_MODEL_BASE_URL` 中的端口均为出站对端端口；不写 `EXPOSE`、默认不做 `-p` 映射、`HEALTHCHECK` 探 PID 1 存活 + 每条业务线状态心跳是否陈旧（`python3 -m ai_comment.runtime.healthcheck`，另起 `--check` 进程探不到调度卡死）；状态目录与写入侧同源（`resolve_profiles` + 各线 `Settings.local_output_dir`，只解析 `.env` 与进程环境里的路径类键，不载入凭据），显式传 `root` 时按 `<root>/output` 判定供排障；仓库也不附带可直接 `docker load` 的镜像包，须按 `how_to_run.txt` 第 5 节自行构建或由部署环境提供。
+- **无监听端口**：本项目无 HTTP server，`AC_SFTP_PORT` 与 `AC_MODEL_BASE_URL` 中的端口均为出站对端端口；不写 `EXPOSE`、默认不做 `-p` 映射、`HEALTHCHECK` 探 PID 1 存活 + 每条业务线状态心跳是否陈旧（`python3 -m ai_comment.runtime.healthcheck`，另起 `--check` 进程探不到调度卡死）；状态目录与写入侧同源（`resolve_profiles` + 各线 `Settings.local_output_dir`，只解析 `config.env.env_file_path()` 指向的 `.env` 与进程环境里的路径类键，不载入凭据；自定义路径由 `AI_COMMENT_ENV_FILE` 指定，CLI 与 HEALTHCHECK 同源），显式传 `root` 时按 `<root>/output` 判定供排障；仓库也不附带可直接 `docker load` 的镜像包，须按 `how_to_run.txt` 第 5 节自行构建或由部署环境提供。
 
 ---
 

@@ -80,9 +80,10 @@ _CATCH_UP_ATTEMPTED: set[str] = set()
 # 进程内批次互斥按业务线隔离：三条业务线可并行，同一业务线不重叠
 _SCHEDULE_LOCKS: dict[str, asyncio.Lock] = {}
 
-# 模型并发总闸：由 run() 在事件循环内显式创建，经 ContextVar 下发到每个批次的
-# transport_config（与 CANCEL_EVENT / FETCH_DEADLINE 同一注入口径）。承载的是
-# runtime/model_quota 的跨进程配额，常驻容器与补跑容器共享同一组 token 文件。
+# 分块级跨进程配额：由 run() 在事件循环内显式创建，经 ContextVar 下发到每个批次的
+# transport_config（与 CANCEL_EVENT / FETCH_DEADLINE 同一注入口径）。一个模型分块
+# 只占一次 token，块内并发由 ModelClient 的进程内信号量限流；常驻容器与补跑容器
+# 仍共享同一组 token 文件，避免每条请求都做一次 flock 扫描 + 线程池调度。
 _MODEL_SEMAPHORE: ContextVar = ContextVar("ai_comment_global_model_semaphore", default=None)
 
 
@@ -154,7 +155,7 @@ def _task_pipeline(settings: Settings, trigger_time: datetime,
         cfg["FETCH_DEADLINE"] = fetch_deadline
     quota = _MODEL_SEMAPHORE.get()
     if quota is not None:
-        cfg["GLOBAL_QUOTA"] = quota
+        cfg["BATCH_QUOTA"] = quota
     return [
         (sftp_get, (cfg,), {}),
         (ai_comment, (cfg,), {}),

@@ -32,16 +32,23 @@ class RemoteNotReadyError(IOError):
     """远端输入文件尚未就绪、连接暂时不可用或传输中断，可重试。"""
 
 
-# 认证 / 参数类异常不会因轮询而自愈；其余连接故障按可重试处理
-_NON_RETRYABLE_EXC_NAMES = frozenset({
-    "AuthenticationException", "BadAuthenticationType", "PartialAuthentication",
-    "PasswordRequiredException", "BadHostKeyException",
-})
+# 认证 / 参数类异常不会因轮询而自愈；按异常类型识别而非类名字符串，
+# paramiko 升级改类名时不会把认证失败误判为可重试、空转整个轮询预算。
+_AUTH_EXC_ATTRS = ("AuthenticationException", "BadHostKeyException")
 
 
-def _classify_connect_error(exc: Exception):
-    """把 paramiko.connect 的异常映射到快速失败 / 可重试两类。"""
-    if isinstance(exc, (ValueError, TypeError)) or type(exc).__name__ in _NON_RETRYABLE_EXC_NAMES:
+def _classify_connect_error(exc: Exception, paramiko_module) -> Exception:
+    """把 paramiko.connect 的异常映射到快速失败 / 可重试两类。
+
+    ``paramiko.AuthenticationException`` 覆盖了 BadAuthenticationType /
+    PartialAuthentication / PasswordRequiredException 等子类；BadHostKeyException
+    是主机密钥类配置错误。二者与参数类错误一样不可由轮询自愈。
+    """
+    auth_types = tuple(
+        cls for cls in (getattr(paramiko_module, name, None) for name in _AUTH_EXC_ATTRS)
+        if isinstance(cls, type) and issubclass(cls, BaseException)
+    )
+    if isinstance(exc, (ValueError, TypeError)) or (auth_types and isinstance(exc, auth_types)):
         return SftpConnectionError(f"SFTP 连接或认证失败: {exc}")
     return RemoteNotReadyError(f"SFTP 连接暂不可用（可重试）: {exc}")
 
@@ -61,7 +68,7 @@ def connect(config):
         )
     except Exception as exc:
         ssh.close()
-        raise _classify_connect_error(exc) from exc
+        raise _classify_connect_error(exc, paramiko) from exc
     return ssh
 
 

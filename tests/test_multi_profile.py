@@ -163,6 +163,7 @@ class GlobalConcurrencyTest(unittest.TestCase):
         self.assertEqual(cli.global_model_concurrency(m), 24)
 
     def test_pipeline_receives_shared_semaphore(self):
+        """跨进程总闸下发到分块级；ModelClient 只做进程内限流。"""
         from datetime import datetime
         from ai_comment.clients.model_client import ModelClient
         m = _settings_map()
@@ -171,9 +172,14 @@ class GlobalConcurrencyTest(unittest.TestCase):
             semaphore = asyncio.Semaphore(cli.global_model_concurrency(m))
             cli._MODEL_SEMAPHORE.set(semaphore)
             cfg = cli._task_pipeline(m["frontline"], datetime(2025, 12, 21))[0][1][0]
-            return ModelClient(cfg)._semaphore is semaphore
+            return cfg["BATCH_QUOTA"], ModelClient(cfg)._semaphore
 
-        self.assertTrue(asyncio.run(scenario()))
+        quota, in_process = asyncio.run(scenario())
+        cli._MODEL_SEMAPHORE.set(None)
+        self.assertIsInstance(quota, asyncio.Semaphore)
+        self.assertEqual(quota._value, cli.global_model_concurrency(m))
+        self.assertIsInstance(in_process, asyncio.Semaphore)
+        self.assertEqual(in_process._value, m["frontline"].model_concurrency)
 
 
 async def _noop(*args, **kwargs):

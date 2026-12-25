@@ -16,7 +16,7 @@ import os
 from datetime import datetime
 
 from ai_comment.clients import sftp_client
-from .atomic_io import atomic_download, is_cancelled
+from ai_comment.common.atomic_io import atomic_download, is_cancelled
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,27 @@ class SftpFetchError(RuntimeError):
 
 def _input_ready(local_path: str) -> bool:
     return os.path.exists(local_path) and os.path.getsize(local_path) > 0
+
+
+async def _wait_until_wall_clock(target: datetime, deadline: datetime | None) -> None:
+    """等待触发时刻：每轮按 datetime.now() 重算剩余，天然覆盖时钟跳变 / 唤醒过早。
+
+    asyncio.sleep 基于单调钟，而 target 基于墙上钟；宿主机休眠 / NTP 跳变 / VM
+    挂起会让两者背离，唤醒后必须复核真的到达了触发时刻（与 schedule_at 同口径）。
+    deadline 由批次预算裁剪，取数不会因复核循环侵占回传预留。
+    """
+    while True:
+        remaining = (target - datetime.now()).total_seconds()
+        if remaining <= 0:
+            return
+        step = min(remaining, (deadline - datetime.now()).total_seconds()) \
+            if deadline is not None else remaining
+        if step <= 0:
+            return
+        await asyncio.sleep(step)
+        if (target - datetime.now()).total_seconds() > 0:
+            logger.warning("时钟跳变或唤醒过早，继续等待至 %s",
+                           target.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def _fetch_once(config, remote_path: str, local_path: str) -> None:
@@ -61,11 +82,10 @@ async def sftp_get(config):
                 f"取数已达批次截止时间 {deadline:%Y-%m-%d %H:%M:%S}，主动停止轮询")
         now = datetime.now()
         if now < trigger_time:
-            wait_seconds = _bounded_sleep((trigger_time - now).total_seconds())
             logger.info("早于 %s, sftp_get 将休眠 %.0f 秒",
-                        trigger_time.strftime("%Y-%m-%d %H:%M:%S"), max(0, wait_seconds))
-            if wait_seconds > 0:
-                await asyncio.sleep(wait_seconds)
+                        trigger_time.strftime("%Y-%m-%d %H:%M:%S"),
+                        max(0, (trigger_time - now).total_seconds()))
+            await _wait_until_wall_clock(trigger_time, deadline)
 
         if not _input_ready(local_path):
             logger.info("待处理文件未存在本地，尝试从远端拉取，远端路径: %s", remote_path)
