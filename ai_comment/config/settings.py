@@ -24,7 +24,17 @@ from typing import Mapping, Optional
 from .defaults import PLATFORM_SETTING_DEFAULTS
 from ai_comment.profiles import DEFAULT_PROFILE, PROFILE_NAMES, get_profile
 
-PROJECT_ROOT = Path.cwd()
+def _resolve_project_root() -> Path:
+    """项目根唯一解析点：显式 AC_PROJECT_ROOT 优先，否则回落到启动时工作目录。
+
+    容器挂卷模式（``-v <项目根>:/app -w /app``）不需要设置；安装到 site-packages
+    后从别处启动、或工作目录与项目根不一致时，必须显式指定，避免产物静默落到别处。
+    """
+    raw = (os.environ.get("AC_PROJECT_ROOT") or "").strip()
+    return Path(raw).expanduser().resolve() if raw else Path.cwd()
+
+
+PROJECT_ROOT = _resolve_project_root()
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +105,11 @@ class Settings:
 
     # 模型侧故障保护：空评语占比超过该比例即判批次失败（0~1）
     max_empty_comment_ratio: float = PLATFORM_SETTING_DEFAULTS["max_empty_comment_ratio"]
+
+    # 批次状态心跳 / 健康检查陈旧阈值 / 取消后释放锁前的收尾窗口
+    status_heartbeat_seconds: int = PLATFORM_SETTING_DEFAULTS["status_heartbeat_seconds"]
+    status_stale_seconds: int = PLATFORM_SETTING_DEFAULTS["status_stale_seconds"]
+    cancel_grace_seconds: int = PLATFORM_SETTING_DEFAULTS["cancel_grace_seconds"]
 
     sftp: SftpSettings = field(default_factory=SftpSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
@@ -300,6 +315,13 @@ class Settings:
                 "AC_FILE_MAIN_SUFFIX / AC_INPUT_SUFFIX / AC_OUTPUT_SUFFIX 解析后不能为空")
         if not 0 <= self.max_empty_comment_ratio <= 1:
             raise ConfigurationError("AC_MAX_EMPTY_COMMENT_RATIO 必须在 0~1 之间")
+        if self.status_heartbeat_seconds <= 0:
+            raise ConfigurationError("AC_STATUS_HEARTBEAT_SECONDS 必须大于 0")
+        if self.status_stale_seconds <= self.status_heartbeat_seconds:
+            raise ConfigurationError(
+                "AC_STATUS_STALE_SECONDS 必须大于 AC_STATUS_HEARTBEAT_SECONDS")
+        if self.cancel_grace_seconds < 0:
+            raise ConfigurationError("AC_CANCEL_GRACE_SECONDS 不能为负")
 
 
 # ---- 环境变量声明表：只声明键名与类型，默认值从 dataclass 派生 ----
@@ -333,6 +355,9 @@ _SETTINGS_FIELDS = (
     _EnvSpec("retention_days", "AC_RETENTION_DAYS", "int"),
     _EnvSpec("retention_dry_run", "AC_RETENTION_DRY_RUN", "bool"),
     _EnvSpec("max_empty_comment_ratio", "AC_MAX_EMPTY_COMMENT_RATIO", "float"),
+    _EnvSpec("status_heartbeat_seconds", "AC_STATUS_HEARTBEAT_SECONDS", "int"),
+    _EnvSpec("status_stale_seconds", "AC_STATUS_STALE_SECONDS", "int"),
+    _EnvSpec("cancel_grace_seconds", "AC_CANCEL_GRACE_SECONDS", "int"),
 )
 
 _MODEL_FIELDS = (

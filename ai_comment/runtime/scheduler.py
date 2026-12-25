@@ -99,6 +99,22 @@ def schedule_at(hour: int, minute: int = 0, second: int = 0,
                 wait_seconds = (next_run - now).total_seconds()
                 if wait_seconds > 0:
                     await asyncio.sleep(wait_seconds)
+                    # asyncio.sleep 基于单调钟，而 next_run 基于 datetime.now() 的
+                    # 墙上钟。宿主机休眠 / NTP 跳变 / VM 挂起会让两者背离（月度线
+                    # 一次可睡 28 天），唤醒后必须复核真的到达了调度时刻。
+                    while True:
+                        remaining = (next_run - datetime.now()).total_seconds()
+                        if remaining <= 0:
+                            break
+                        logger.warning("时钟跳变或唤醒过早，继续等待 %.0f 秒至 %s",
+                                       remaining,
+                                       next_run.strftime("%Y-%m-%d %H:%M:%S"))
+                        await asyncio.sleep(remaining)
+
+                late_seconds = (datetime.now() - next_run).total_seconds()
+                if late_seconds > 60:
+                    logger.warning("唤醒晚于调度时刻 %.0f 秒，仍执行本次唤起（错过窗口请查状态文件）",
+                                   late_seconds)
 
                 try:
                     await func(*args, **kwargs)

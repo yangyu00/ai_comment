@@ -16,14 +16,20 @@ ai_comment 容器运行说明
   模型请求，AC_SFTP_PORT 是出站 SFTP 端口。因此「主要路由」在本项目等价于
   --check / --once / --cleanup-only / unittest 等 CLI 路径与文件流水线。
   工作目录 /app（与仓库 Dockerfile 的 WORKDIR 一致）；
-  Settings.PROJECT_ROOT = Path.cwd()，.env、inbox/、output/ 都按它解析。
-  HEALTHCHECK 只探 PID 1 是否仍为 ai_comment 常驻进程，不探外部依赖与批次进度；
-  ./run.sh check 是离线配置自检（不连外部服务），二者口径不同；不存在聚合型健康端点。
+  Settings.PROJECT_ROOT 由 AC_PROJECT_ROOT 显式指定，否则 = Path.cwd()；
+  .env、inbox/、output/ 都按它解析。容器挂卷模式无需设置，安装到 site-packages
+  后从别处启动必须显式指定。
+  HEALTHCHECK = PID 1 仍为 ai_comment + 每条业务线 .batch.<线>.status 心跳未陈旧
+  （python3 -m ai_comment.runtime.healthcheck）；状态文件由 runtime/status.py 写入，
+  含 last_result / consecutive_failures / last_error，供编排层按业务线告警。
+  默认不因单线失败让整体 unhealthy（避免重启打断其它业务线），可由
+  AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD 开启（由 run.sh 注入 -e）。不探外部依赖可达性；
+  ./run.sh check 是离线配置自检（不连外部服务）；不存在聚合型健康端点。
 
-  源码层裁剪与挂卷口径：
-    * 源码层按 .dockerignore 裁剪（72 个文件入镜像，4 个被排除：.env、
-      .env.full.example、.gitignore、.idea/.gitignore），
-      运行以挂卷内的完整项目根为准。
+  源码层与挂卷口径：
+    * 镜像不含源码层（Dockerfile 不再 COPY . /app），只提供 Python 运行时与依赖；
+      -v <项目根>:/app 是源码、.env、inbox/、output/ 与状态/配额文件的唯一来源。
+      无挂卷启动会明确失败，不会静默跑镜像里的旧代码；改代码无需重建镜像。
 
 1. 前置条件
 ------------
@@ -46,7 +52,9 @@ ai_comment 容器运行说明
   可选项：AC_SFTP_PORT（默认 22，出站）、AC_PROFILES（启用集合，默认三条全启）、
     AC_MODEL_TEMPERATURE=0 / AC_MODEL_TIMEOUT_SECONDS=120 / AC_MODEL_MAX_RETRIES=3、
     AC_UPLOAD_RETRY_TIMES=3 / AC_UPLOAD_INTERVAL_SECONDS=60、AC_MODEL_CONCURRENCY=12、
-    AC_CATCH_UP_ON_START=true、AC_RETENTION_DAYS=30、AC_MAX_EMPTY_COMMENT_RATIO=0.2，
+    AC_CATCH_UP_ON_START=true、AC_RETENTION_DAYS=30、AC_MAX_EMPTY_COMMENT_RATIO=0.2、
+    AC_STATUS_HEARTBEAT_SECONDS=60 / AC_STATUS_STALE_SECONDS=300 /
+    AC_CANCEL_GRACE_SECONDS=5，AC_PROJECT_ROOT（容器挂卷模式不用设，从别处启动时必填），
   其余 AC_* 见包体 .env.full.example 与 README 第 4 节。
   优先级：进程环境变量 > .env > 业务线差异补丁 > 平台公共默认（config/defaults.py 单源）。
   TZ 由 run.sh 的 -e TZ=Asia/Shanghai 注入（可用 TZ 环境变量覆盖），不是 AC_* 键。
@@ -78,7 +86,7 @@ ai_comment 容器运行说明
     IMAGE / CONTAINER_NAME / WORKING_DIR / PROJECT_ROOT_OVERRIDE / DETACH /
     SECCOMP_OPT / TZ / STARTUP_CHECK_SECONDS / AC_RUN_LOG /
     RUN_LOG_MAX_BYTES / RESTART_POLICY / DOCKER_LOG_LIMIT /
-    DOCKER_LOG_MAX_SIZE / DOCKER_LOG_MAX_FILE
+    DOCKER_LOG_MAX_SIZE / DOCKER_LOG_MAX_FILE / AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD
     STARTUP_CHECK_SECONDS=0 ./run.sh   # 关闭启动后秒退自检
     RESTART_POLICY=no ./run.sh         # 关闭长驻容器自动拉起
     DOCKER_LOG_LIMIT=0 ./run.sh        # daemon 非 json-file 驱动时关闭 --log-opt
@@ -117,8 +125,8 @@ ai_comment 容器运行说明
       -v "${PROJECT_ROOT}:${WORKING_DIR}" 与 -w "${WORKING_DIR}" 放公共段 →
       回显「挂载 : … -> /app （整个项目）」。目的：源码、.env、inbox/、output/ 都在
       宿主机，容器删掉数据不丢；改代码/脚本无需重建镜像；日志也落在该挂载卷内。
-      冲突：镜像内置源码层被挂卷遮蔽，以宿主机源码为准（故 .gitignore、
-      .env.full.example 在镜像内被裁掉也不影响挂卷口径下的离线回归）。
+      冲突：镜像不含源码，挂卷是唯一来源（故 .gitignore、.env.full.example
+      是否进镜像都不影响挂卷口径下的离线回归）；删挂卷参数即无法启动。
   (4) -e TZ：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" → 回显
       「时区 : -e TZ=…」。目的：文件名日期与调度时刻按进程本地时间计算，容器与裸机
       保持一致；冲突：与 .env 里的 AC_* 键无关，不写进镜像 config 的凭据部分。
@@ -140,7 +148,7 @@ ai_comment 容器运行说明
 ----------------------------------------------
   路径 A｜标准 Dockerfile（联网 + daemon 直接 build）：
     适用：开发/CI 有可达镜像仓库与 PyPI 源、可接受每次 build 解析依赖；
-    依赖层单独成层、源码层在后；HEALTHCHECK 探 PID 1 存活；无 EXPOSE。
+    镜像只装依赖、不含源码层；HEALTHCHECK 探 PID 1 与各线心跳；无 EXPOSE。
       docker build -t ai_comment:runtime-selfcontained .
       ./run.sh
     基础镜像 python:3.12-slim，需 apt 装 tzdata、pip 装 requirements.txt。
@@ -150,6 +158,8 @@ ai_comment 容器运行说明
       docker image inspect ai_comment:runtime-selfcontained
       ./run.sh
     归档获取渠道 / 责任人占位：`<镜像交付责任人>`；仓库不附带，由部署环境提供。属外部依赖。
+    归档镜像须保留 python3 可执行能力，使 HEALTHCHECK 的
+    `python3 -m ai_comment.runtime.healthcheck` 能读到挂卷内的状态模块。
     两条路径都按 -v <项目根>:/app 运行，容器内以宿主机源码为准，改代码/脚本无需重建镜像。
 
 6. 端口口径（无监听、无映射）
@@ -157,7 +167,7 @@ ai_comment 容器运行说明
   本项目无 HTTP server、无监听端口、无路由：AC_SFTP_PORT（默认 22）与
   AC_MODEL_BASE_URL 中的端口都是出站对端端口；Dockerfile 不写 EXPOSE，
   run.sh 不解析 --port / PORT / AC_EXPOSE_PORT，也不产生 -p 与「端口」回显。
-  HEALTHCHECK 探 PID 1 存活、不探端口；离线自检仍用 ./run.sh check。
+  HEALTHCHECK 探 PID 1 存活 + 状态心跳、不探端口；离线自检仍用 ./run.sh check。
   -e TZ 属运行时公共段：TZ_VALUE="${TZ:-Asia/Shanghai}" → -e "TZ=${TZ_VALUE}" →
   回显「时区 : -e TZ=…」，与端口无关。
 
@@ -175,14 +185,16 @@ ai_comment 容器运行说明
     ./run.sh check                       # 三条启用业务线各打印一行「配置自检通过」
     ./run.sh cli --check --profile suixiao
     ./run.sh exec python3 -c 'import aiohttp,paramiko;print("deps ok")'
-    ./run.sh test                        # 离线回归（挂卷口径下应为 220 项 OK）
+    ./run.sh test                        # 离线回归（挂卷口径下应为 243 项 OK）
     ./run.sh logs / less output/run.log  # 秒退排查
     docker inspect -f '{{.State.Health.Status}} {{.State.Status}}' ai_comment
   外部依赖（SFTP 主机、OpenAI 兼容模型服务）不可达时，--once 全链路业务接口无法
   实测；--check 与 unittest 不连外部服务，是离线启动验证口径。
   STARTUP_CHECK_SECONDS 自检 + RestartCount 崩溃循环告警由 run.sh 完成，
-  HEALTHCHECK 由 daemon 每 60s 检查 PID 1 命令行是否仍为 ai_comment（只探进程存活，
-  不探 SFTP / 模型可达性与批次进度；批次失败靠退出码、日志与编排层告警暴露）。
+  HEALTHCHECK 由 daemon 每 60s 检查 PID 1 命令行与各线状态心跳（不探 SFTP / 模型
+  可达性；批次结果看 output/.batch.<线>.status 的 last_result / consecutive_failures）。
+  常驻批次失败不退出进程，退出码 3 与 RestartCount 不适用于这条链路；编排层应
+  按状态文件的 last_failure_at / consecutive_failures 与心跳陈旧判告警。
 
 8. 常见问题 Q&A（含验证方式）
 -----------------------------
@@ -235,6 +247,14 @@ ai_comment 容器运行说明
      A: 有可达镜像仓库/PyPI 源且要迭代依赖 => 路径 A 直接 build；离线内网、
         仓库不可达、要求 load 后即可 run => 路径 B 的 ai_comment-selfcontained.tar。
         两者镜像标签都用 ai_comment:runtime-selfcontained，run.sh 不用改。
+  Q: 容器显示 healthy 但批次一直失败，怎么看？
+     A: 读 output/.batch.<业务线>.status：last_result / last_failure_at / last_error /
+        consecutive_failures；也可用 ./run.sh exec python3 -m ai_comment.runtime.healthcheck
+        查看当前判定。默认不因单线失败置整体 unhealthy，避免重启打断其它业务线；
+        需要整体降级可设 AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD。
+  Q: 从别处启动 / 装到 site-packages 后产物跑哪去了？
+     A: 项目根默认取启动时 cwd；显式设 AC_PROJECT_ROOT 指向项目根即可。
+        容器挂卷模式由 -w /app 与 -v <项目根>:/app 保证，无需设置。
   Q: output/ 权限错误？
      A: 确认宿主机项目目录属主是 $(id -u):$(id -g)；--user 与之一致即可，
         不要把日志归档路径指到挂载卷外。

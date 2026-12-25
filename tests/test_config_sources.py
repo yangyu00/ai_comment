@@ -69,7 +69,7 @@ class SingleSourceTest(unittest.TestCase):
                          "prompts/base_template", "prompts/base_template/base_op.py"):
             with self.subTest(relative=relative):
                 self.assertFalse((base / relative).exists())
-        # IDE 目录与本地实例配置属于本地状态：只断言「已被版本控制忽略」，
+        # IDE 目录属于本地状态：只断言「已在 .gitignore 中忽略」，
         # 不能断言「目录不存在」，否则开发者一生成 .idea 回归就变红
         gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
         self.assertIn(".idea/", gitignore)

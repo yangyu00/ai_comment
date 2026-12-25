@@ -15,6 +15,8 @@
 
 退出码：0 成功；2 配置/连接错误（含非法日期与参数错，沿 BatchFailedError.cause /
 __cause__ 链识别被包装的根因）；3 运行/启动失败（带完整异常日志）。
+常驻模式的批次异常被 _supervise_profile 捕获后不退出进程，退出码 3 不适用于这条
+链路：结果由 runtime/status.py 写入 .batch.<线>.status，HEALTHCHECK 与编排层据此判定。
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import calendar
 import logging
 import sys
 import threading
+import time
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,6 +37,8 @@ from .clients.sftp_client import (AUTH_TIMEOUT, BANNER_TIMEOUT, CHANNEL_TIMEOUT,
 from .config.env import apply_env_file
 from .config.settings import ConfigurationError, Settings, resolve_profiles
 from .runtime import lock as file_lock
+from .runtime import model_quota
+from .runtime import status as batch_status
 from .runtime.logging_conf import configure_logging
 from .runtime.retention import TMP_MAX_AGE_SECONDS, cleanup
 from .runtime.scheduler import SequentialTaskScheduler, schedule_at
@@ -62,20 +67,26 @@ def compute_batch_budget(settings: Settings) -> float:
                     + settings.retry_times * (settings.interval_seconds + SFTP_ATTEMPT_IO_OVERHEAD))
     return fetch_budget + compute_upload_reserve(settings) + FINISH_MARGIN_SECONDS
 
-# 单条业务线异常后的重启退避（秒），上限 60s
+# 单条业务线异常后的重启退避（秒），上限 60s；稳定运行超过 RESET 秒后复位
 SUPERVISOR_BACKOFF_SECONDS = 1
 SUPERVISOR_MAX_BACKOFF_SECONDS = 60
+SUPERVISOR_RESET_SECONDS = 3600
 
 # 月度窗口「错过即补跑」的最大迟到时长；超过则认为是旧窗口，不自动补跑
 CATCH_UP_MAX_LATE_SECONDS = 3 * 24 * 3600
 
+# 进程内「已尝试过启动补跑」的业务线集合。监督循环重启本线时不会再补跑一次，
+# 避免「补跑失败 → 退避重启 → 立即再补跑」在 3 天窗口里反复占用整月批次预算。
+# 只存在于内存，不引入 last_run 状态机；进程重启（容器重建）仍可正常补跑。
+_CATCH_UP_ATTEMPTED: set[str] = set()
+
 # 进程内批次互斥按业务线隔离：三条业务线可并行，同一业务线不重叠
 _SCHEDULE_LOCKS: dict[str, asyncio.Lock] = {}
 
-# 进程级模型并发总闸：由 run() 在事件循环内显式创建，经 ContextVar 下发到
-# 每个批次的 transport_config（与 CANCEL_EVENT / FETCH_DEADLINE 同一注入口径）。
-# asyncio.gather 的子任务继承父 context，因此三条业务线共享同一个信号量，
-# 峰值并发不再等于「线数 × 每条线自己的 MODEL_CONCURRENCY」。
+# 模型并发总闸：由 run() 在事件循环内显式创建，经 ContextVar 下发到每个批次的
+# transport_config（与 CANCEL_EVENT / FETCH_DEADLINE 同一注入口径）。承载的是
+# runtime/model_quota 的跨进程配额，常驻容器与补跑容器共享同一组 token 文件；
+# 变量名保留 _MODEL_SEMAPHORE 以兼容既有的注入口径。
 _MODEL_SEMAPHORE: ContextVar = ContextVar("ai_comment_global_model_semaphore", default=None)
 
 
@@ -145,9 +156,9 @@ def _task_pipeline(settings: Settings, trigger_time: datetime,
     if fetch_deadline is not None:
         # 取数在截止前主动收尾，给回传重试与清理留足余量
         cfg["FETCH_DEADLINE"] = fetch_deadline
-    semaphore = _MODEL_SEMAPHORE.get()
-    if semaphore is not None:
-        cfg["GLOBAL_SEMAPHORE"] = semaphore
+    quota = _MODEL_SEMAPHORE.get()
+    if quota is not None:
+        cfg["GLOBAL_QUOTA"] = quota
     return [
         (sftp_get, (cfg,), {}),
         (ai_comment, (cfg,), {}),
@@ -175,10 +186,26 @@ async def run_pipeline(settings: Settings, trigger_time: datetime, spec: int = 0
             await asyncio.to_thread(file_lock.release, fd)
 
 
-async def _run_batch_cycle(settings: Settings) -> None:
-    """单条业务线的一次常驻批次：进程内 + 跨进程互斥、每批次清理、超期兜底。
+async def _heartbeat_loop(settings: Settings, cancel_event: threading.Event,
+                          interval_seconds: float) -> None:
+    """批次进行中持续刷新状态心跳；月度线一次批次可达数周，不能只在收尾写状态。"""
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            if cancel_event.is_set():
+                return
+            await asyncio.to_thread(batch_status.record_heartbeat, settings)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("[%s] 心跳刷新失败（不影响批次）: %s", settings.profile, exc)
 
-    供 schedule_at 唤起与启动时补跑共用同一套锁与预算。
+
+async def _run_batch_cycle(settings: Settings) -> None:
+    """单条业务线的一次常驻批次：互斥、心跳与结果状态、每批次清理、超期兜底。
+
+    供 schedule_at 唤起与启动时补跑共用同一套锁与预算。批次结果写入
+    ``.batch.<业务线>.status``，使常驻模式下的失败不再只留一条日志。
     """
     lock = _lock_for(settings.profile)
     if lock.locked():
@@ -195,7 +222,12 @@ async def _run_batch_cycle(settings: Settings) -> None:
             logger.warning("[%s] 无跨进程锁，本次调度仅由进程内 asyncio.Lock 保护",
                            settings.profile)
         cancel_event = threading.Event()
+        heartbeat_task: asyncio.Task | None = None
+        timed_out = False
         try:
+            batch_status.record_start(settings)
+            heartbeat_task = asyncio.create_task(
+                _heartbeat_loop(settings, cancel_event, settings.status_heartbeat_seconds))
             trigger_time = settings.trigger_time(datetime.now())
             # 上限 = 等待触发 + 取数轮询/IO + 回传重试/IO + 余量，
             # 且给下一次唤起留出空档；月度线按最短月 28 天计，不被 24h 掐断。
@@ -209,9 +241,25 @@ async def _run_batch_cycle(settings: Settings) -> None:
                 tasks=_task_pipeline(settings, trigger_time, cancel_event, fetch_deadline),
                 trigger_time=trigger_time,
             )
-            await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
+            try:
+                await asyncio.wait_for(scheduler.run(), timeout=max_seconds)
+            except (asyncio.TimeoutError, TimeoutError) as exc:
+                timed_out = True
+                batch_status.record_result(settings, "failure", f"批次超期: {exc}")
+                raise
+            except Exception as exc:
+                batch_status.record_result(settings, "failure", exc)
+                raise
+            else:
+                batch_status.record_result(settings, "success")
         finally:
             cancel_event.set()  # 阻止残留线程再启动 SFTP IO / 落正式远端名
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
             try:
                 # 常驻收尾只回收本线残留；保护窗口与本线批次预算挂钩（上限 24h），
                 # 避免并行常驻时 A 线收尾删掉 B 线仍在写的半成品。
@@ -224,18 +272,32 @@ async def _run_batch_cycle(settings: Settings) -> None:
                 )
             except Exception as exc:
                 logger.warning("[%s] 常驻清理失败: %s", settings.profile, exc)
+            if timed_out and settings.cancel_grace_seconds:
+                # 取消后先给 to_thread 里已启动的同步 IO 一个可判定收尾窗口，
+                # 再释放跨进程锁，避免另一进程立刻进来撞上残留线程。
+                try:
+                    await asyncio.sleep(settings.cancel_grace_seconds)
+                except asyncio.CancelledError:
+                    pass
             await asyncio.to_thread(file_lock.release, fd)
 
 
-async def _catch_up_if_missed(settings: Settings, now: datetime | None = None) -> None:
+async def _catch_up_if_missed(settings: Settings, now: datetime | None = None,
+                              attempted: set[str] | None = None) -> None:
     """月度业务线：本窗口已过触发时刻但本月产物缺失时，启动时立即补跑一次。
 
     不引入状态机 / 注册表 / last_run 文件：判据只有「当前时刻」与「本线命名契约
     对应的本地产物是否存在」，产物由保留期清理按文件内日期回收，下月自动失效。
     只在窗口刚过 ``CATCH_UP_MAX_LATE_SECONDS`` 内补跑，避免月中重启误跑旧窗口；
     仅对按月调度的业务线生效，日线由 schedule_at 次日自然唤起，不做补跑。
+
+    ``attempted`` 是进程内集合，保证监督循环重启本线时不会反复补跑同一窗口；
+    不传时使用模块级集合（即生产调用口径）。
     """
     if settings.update_day_of_month is None or not settings.catch_up_on_start:
+        return
+    guard = _CATCH_UP_ATTEMPTED if attempted is None else attempted
+    if settings.profile in guard:
         return
     now = now or datetime.now()
     _, last_day = calendar.monthrange(now.year, now.month)
@@ -250,12 +312,13 @@ async def _catch_up_if_missed(settings: Settings, now: datetime | None = None) -
     logger.warning(
         "[%s] 本窗口触发时刻 %s 已过且产物 %s 缺失，启动时立即补跑一次（避免丢整月窗口）",
         settings.profile, due.strftime("%Y-%m-%d %H:%M:%S"), expected.name)
+    guard.add(settings.profile)
     await _run_batch_cycle(settings)
 
 
 async def run_scheduled(settings: Settings) -> None:
     """单条业务线的常驻调度：先补跑漏掉的月度窗口，再进入 schedule_at 循环。"""
-    await _catch_up_if_missed(settings)
+    await _catch_up_if_missed(settings, attempted=_CATCH_UP_ATTEMPTED)
 
     async def _cycle():
         await _run_batch_cycle(settings)
@@ -276,6 +339,7 @@ async def _supervise_profile(settings: Settings) -> None:
     重启后从下一次唤起开始，**不会自动补跑失败批次**，补跑请用 --once。
     """
     backoff = SUPERVISOR_BACKOFF_SECONDS
+    last_failure = time.monotonic()
     while True:
         try:
             await run_scheduled(settings)
@@ -284,17 +348,28 @@ async def _supervise_profile(settings: Settings) -> None:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            now = time.monotonic()
+            # 偶发异常不该让退避永久停在 60s：稳定运行超过 RESET 秒后复位
+            if now - last_failure >= SUPERVISOR_RESET_SECONDS:
+                backoff = SUPERVISOR_BACKOFF_SECONDS
+                logger.info("[%s] 稳定运行超过 %ss，监督退避复位为 %ss",
+                            settings.profile, SUPERVISOR_RESET_SECONDS, backoff)
+            last_failure = now
             logger.exception(
                 "[%s] 常驻调度异常，%ss 后仅重启本业务线（不影响其它线；不自动补跑失败批次，"
                 "需补跑请执行 --once）: %s", settings.profile, backoff, exc)
             await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, SUPERVISOR_MAX_BACKOFF_SECONDS)
+            backoff = min(max(backoff * 2, SUPERVISOR_BACKOFF_SECONDS),
+                          SUPERVISOR_MAX_BACKOFF_SECONDS)
 
 
 async def run_all_scheduled(settings_map: dict[str, Settings]) -> None:
     """常驻入口：全部启用业务线并行常驻，各自按自己的调度时刻唤起、各自异常隔离。"""
     names = ", ".join(settings_map)
     logger.info("常驻调度启动，同时运行 %d 条业务线：%s", len(settings_map), names)
+    for settings in settings_map.values():
+        # 先给每条线一份 idle 基线，HEALTHCHECK 从启动起就有心跳可判定
+        batch_status.record_idle(settings)
     for settings in settings_map.values():
         logger.info("[%s] 每%s %02d:%02d:%02d 唤起，+ %ds 触发",
                     settings.profile,
@@ -306,7 +381,10 @@ async def run_all_scheduled(settings_map: dict[str, Settings]) -> None:
 
 
 async def run(settings_map: dict[str, Settings], args: argparse.Namespace) -> None:
-    _MODEL_SEMAPHORE.set(asyncio.Semaphore(global_model_concurrency(settings_map)))
+    # 跨进程配额放在挂卷内的 output/，常驻与补跑容器共享同一组 token
+    first = next(iter(settings_map.values()))
+    _MODEL_SEMAPHORE.set(
+        model_quota.build(first.local_output_dir, global_model_concurrency(settings_map)))
     if args.check:
         targets = [settings_map[args.profile]] if args.profile else list(settings_map.values())
         now = datetime.now()
@@ -322,10 +400,17 @@ async def run(settings_map: dict[str, Settings], args: argparse.Namespace) -> No
             )
         return
 
-    # 目录与清理按业务线各自的命名契约执行：三条前缀不同，单跑一次会漏清
     for settings in settings_map.values():
         settings.ensure_directories()
-    for settings in settings_map.values():
+
+    # 常驻 / --cleanup-only 按各线命名契约全量清理（三条前缀不同，单跑一次会漏清）；
+    # --once 只定位一条业务线，不应顺带按另外两条的契约删除过期产物。
+    cleanup_targets = (
+        [settings_map[args.profile]]
+        if args.once and args.profile in settings_map
+        else list(settings_map.values())
+    )
+    for settings in cleanup_targets:
         await asyncio.to_thread(cleanup, settings)
 
     if args.cleanup_only:

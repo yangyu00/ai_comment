@@ -3,7 +3,8 @@
 - 配置由流水线的 transport_config 显式注入；
 - 整个批次复用一个 aiohttp ClientSession（连接池）；
 - 并发度由 MODEL_CONCURRENCY 单独限流，与分块行数 BATCH_SIZE 解耦，
-  避免调大分块就无上限地冲击模型服务；
+  避免调大分块就无上限地冲击模型服务；优先复用 cli 下发的跨进程配额，
+  常驻容器与 --once 补跑容器共享同一组 token；
 - 超时 / 网络异常按 AC_MODEL_MAX_RETRIES 退避重试，耗尽或返回结构异常降级为空串；
 - aiohttp 惰性导入：全离线回归测试不需要安装第三方网络栈。
 """
@@ -23,9 +24,9 @@ class ModelClient:
     def __init__(self, config: dict):
         self._config = config
         self._session = None
-        # 优先复用 cli 下发的进程级总闸（多业务线并行时的峰值上限）；
+        # 优先复用 cli 下发的跨进程总闸（多业务线 / 多容器共享的峰值上限）；
         # 直接构造 / 离线测试注入的场景回落到本批次自己的信号量。
-        self._semaphore = config.get("GLOBAL_SEMAPHORE") or asyncio.Semaphore(
+        self._semaphore = config.get("GLOBAL_QUOTA") or asyncio.Semaphore(
             max(1, int(config["MODEL_CONCURRENCY"])))
 
     async def _ensure_session(self):

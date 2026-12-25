@@ -121,6 +121,7 @@ usage() {
   DOCKER_LOG_LIMIT=1            1=限制容器 json-file 日志；非 json-file 驱动设 0
   DOCKER_LOG_MAX_SIZE=10m       容器单份日志上限
   DOCKER_LOG_MAX_FILE=3         容器日志保留份数
+  AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD=0   HEALTHCHECK 连续失败阈值（0=默认关闭）
 
 .env 凭据: AC_* 由应用 config/env.py 读取；镜像内不含任何凭据值。
 
@@ -218,6 +219,9 @@ DOCKER_ARGS=(
 )
 if [[ "$SECCOMP_OPT" != "0" ]]; then
     DOCKER_ARGS+=(--security-opt "seccomp=${SECCOMP_OPT}")
+fi
+if [[ -n "${AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD:-}" ]]; then
+    DOCKER_ARGS+=(-e "AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD=${AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD}")
 fi
 
 if [[ "$DETACH" == "1" ]]; then

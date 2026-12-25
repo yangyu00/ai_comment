@@ -28,6 +28,10 @@ PLATFORM_SETTING_DEFAULTS: Mapping = {
     "retention_days": 30,
     "retention_dry_run": False,
     "max_empty_comment_ratio": 0.2,
+    # ---- 可观测性与取消收尾 ----
+    "status_heartbeat_seconds": 60,
+    "status_stale_seconds": 300,
+    "cancel_grace_seconds": 5,
     # ---- 子配置字段（SftpSettings / ModelSettings）----
     "sftp_port": 22,
     "model_temperature": 0.0,
