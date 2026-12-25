@@ -1,6 +1,6 @@
 # ai_comment 标准 Dockerfile（路径 A：联网 + daemon 直接 build）
-# 与包体内 Dockerfile 的差异：按部署规范让「依赖层单独成层，源码层在后」，
-# 新增 COPY . /app；包体内版本刻意不 COPY 源码（纯挂卷口径）。两者 CMD/HEALTHCHECK/ENV 一致。
+# 依赖层单独成层、源码层在后；运行期 -v <项目根>:/app 挂卷覆盖源码层。
+# 无 HTTP server / 无监听端口，故不写 EXPOSE，也不做 -p 映射。
 FROM python:3.12-slim
 
 # 调度时刻与文件名内 14 位时间戳按进程本地时间计算，需要 Asia/Shanghai

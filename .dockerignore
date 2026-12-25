@@ -1,6 +1,7 @@
-# 仅在「派生镜像按需 build（会 COPY 上下文）」时生效；标准 Dockerfile 不 COPY
-# 任何源码，源码/.env/运行期目录全部由 -v <项目根>:/app 挂卷提供。
-# .env 实配与 .env.* 参考清单不进镜像；唯一部署模板 .env.example 为占位值。
+# 标准 Dockerfile 的 COPY . /app 会带上本文件过滤后的源码层；运行期仍以
+# -v <项目根>:/app 挂卷覆盖，容器内以宿主机源码为准。
+# .env 实配与 .env.* 参考清单不进镜像；唯一部署模板 .env.example 为占位值，
+# 凭据一律运行时注入。
 .env
 .env.*
 !.env.example

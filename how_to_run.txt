@@ -30,7 +30,8 @@ ai_comment 容器运行说明（run.sh 使用手册）
 1. 前置条件
 -----------
   * 镜像已 load 或已 build，docker CLI 与 daemon 可用；
-    自包含归档标签 ai_comment:selfcontained（可用 IMAGE 覆盖）。
+    自包含归档标签 docker.io/library/ai_comment:selfcontained（与归档声明的规范化
+    引用名一致，可用 IMAGE 覆盖；PULL_POLICY=never 只用本地已 load 的引用）。
   * run.sh 放在项目根目录；项目根默认是 run.sh 所在目录（可用
     PROJECT_ROOT_OVERRIDE 覆盖），容器内工作目录 WORKING_DIR 默认 /app。
   * 整个项目目录以 -v <项目根>:/app 挂进容器，源码、.env、inbox/、output/
@@ -55,7 +56,7 @@ ai_comment 容器运行说明（run.sh 使用手册）
       DETACH, SECCOMP_OPT, TZ, STARTUP_CHECK_SECONDS,
       AC_RUN_LOG, RUN_LOG_MAX_BYTES, RESTART_POLICY,
       DOCKER_LOG_LIMIT, DOCKER_LOG_MAX_SIZE, DOCKER_LOG_MAX_FILE,
-      AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD, AI_COMMENT_ENV_FILE
+      AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD, AI_COMMENT_ENV_FILE, PULL_POLICY
       全局选项 --seccomp <值> 与 SECCOMP_OPT 等价。
   * 端口解析口径「命令行 > .env > 默认」在本项目没有落点：
     没有进程监听端口，AC_SFTP_PORT 与 AC_MODEL_BASE_URL 里的端口都是出站对端端口，
@@ -85,6 +86,7 @@ ai_comment 容器运行说明（run.sh 使用手册）
   示例：
     ./run.sh
     DETACH=0 ./run.sh schedule
+    IMAGE=<镜像ID> ./run.sh check   # 用 ID 直跑，绕开 tag 解析歧义
     ./run.sh once 2025-12-21 --profile frontline --spec 2
     ./run.sh check --profile suixiao
     ./run.sh exec python3 -c 'import os;print(os.getuid(),os.getgid())'
@@ -137,6 +139,7 @@ ai_comment 容器运行说明（run.sh 使用手册）
     -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e TZ=<TZ_VALUE>
     [-e AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD=...]（设置时）
     [-e AI_COMMENT_ENV_FILE=...]（设置时）
+    --pull <PULL_POLICY>                     # 默认 never，只用本地引用、不回源 registry
   后台再加 -d，常驻模式再加 --restart 与 --log-opt；前台再加 --rm -i [-t]。
   无 -p（见第 5 节）。--user 与 --security-opt 是运行时参数，不写进镜像 config。
 
@@ -144,13 +147,15 @@ ai_comment 容器运行说明（run.sh 使用手册）
     docker run --name ai_comment --user "$(id -u):$(id -g)" \
       --security-opt seccomp=unconfined -v "$PWD:/app" -w /app \
       -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e TZ=Asia/Shanghai \
-      --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 -d \
-      ai_comment:selfcontained python3 -m ai_comment
+      --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 \
+      --pull=never -d \
+      docker.io/library/ai_comment:selfcontained python3 -m ai_comment
   一次性自检同样要带 --user / --security-opt / -v / -w / -e TZ，例如：
     docker run --rm -i --name ai_comment-task --user "$(id -u):$(id -g)" \
       --security-opt seccomp=unconfined -v "$PWD:/app" -w /app \
       -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e TZ=Asia/Shanghai \
-      ai_comment:selfcontained python3 -m ai_comment --check
+      --pull=never \
+      docker.io/library/ai_comment:selfcontained python3 -m ai_comment --check
 
 8. 常见问题 Q&A（验证方式）
 ---------------------------
@@ -172,6 +177,11 @@ ai_comment 容器运行说明（run.sh 使用手册）
     ./run.sh stop 或下次 ./run.sh 启动时会执行 archive_logs；查看
     <项目根>/output/run.log（或 AC_RUN_LOG 指定路径）是否有带时间戳的归档段；
     RUN_LOG_MAX_BYTES 控制限长，容器 json-file 日志轮转由 DOCKER_LOG_* 控制。
+
+  Q 怎么确认镜像引用名与不回源？
+    看回显「镜像 : ... (--pull=never，规范化引用名)」；默认 IMAGE 为
+    docker.io/library/ai_comment:selfcontained，与归档 OCI ref.name 及 legacy
+    RepoTags 的规范化结果一致；用 IMAGE=<镜像ID> 可绕开任何 tag 解析歧义。
 
   Q 怎么确认容器名、重启与自检？
     docker inspect -f '{{.State.Status}} {{.RestartCount}}' ai_comment；

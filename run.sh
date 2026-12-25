@@ -3,7 +3,7 @@
 # 运行时公共段全部落在 DOCKER_ARGS：后台 / 前台 / 一次性任务均生效。
 set -euo pipefail
 
-IMAGE="${IMAGE:-ai_comment:selfcontained}"
+IMAGE="${IMAGE:-docker.io/library/ai_comment:selfcontained}"
 CONTAINER_NAME="${CONTAINER_NAME:-ai_comment}"
 ACTIVE_CONTAINER_NAME="$CONTAINER_NAME"
 WORKING_DIR="${WORKING_DIR:-/app}"          # 与 Dockerfile 的 WORKDIR 一致
@@ -20,6 +20,7 @@ DOCKER_LOG_LIMIT="${DOCKER_LOG_LIMIT:-1}"
 DOCKER_LOG_MAX_SIZE="${DOCKER_LOG_MAX_SIZE:-10m}"
 DOCKER_LOG_MAX_FILE="${DOCKER_LOG_MAX_FILE:-3}"
 RESTART_POLICY="${RESTART_POLICY:-unless-stopped}"
+PULL_POLICY="${PULL_POLICY:-never}"   # 只用本地已 load 的引用，不回源 registry
 STARTUP_CHECK_SECONDS="${STARTUP_CHECK_SECONDS:-3}"
 
 if ! [[ "$STARTUP_CHECK_SECONDS" =~ ^[0-9]+$ ]]; then
@@ -106,7 +107,9 @@ usage() {
   --seccomp <值>      unconfined（默认）/ 0（不传 --security-opt）/ 自定义 profile 路径
 
 环境变量:
-  IMAGE=...                     镜像名，默认 ai_comment:selfcontained（本次交付的自包含归档标签）
+  IMAGE=...                     镜像名，默认 docker.io/library/ai_comment:selfcontained
+                              （与归档声明的规范化引用名一致，可直接命中本地 load 结果）
+  PULL_POLICY=never             --pull 取值（never=只用本地引用，不回源 registry）
   CONTAINER_NAME=...            常驻容器名，默认 ai_comment
   WORKING_DIR=...               容器工作目录，默认 /app
   PROJECT_ROOT_OVERRIDE=...     覆盖项目根（默认 run.sh 所在目录）
@@ -134,6 +137,7 @@ less output/run.log；排查完 ./run.sh stop，下次 ./run.sh 会归档旧日�
 
 示例:
   ./run.sh                                  # 默认 schedule，后台常驻
+  IMAGE=<ID> ./run.sh check          # 用 IMAGE ID 直跑，绕开 tag 解析歧义
   DETACH=0 ./run.sh schedule                # 前台复现启动错误
   ./run.sh once 2025-12-21 --profile frontline --spec 2
   ./run.sh check --profile suixiao
@@ -219,6 +223,7 @@ DOCKER_ARGS=(
     -e PYTHONUNBUFFERED=1
     -e PYTHONDONTWRITEBYTECODE=1
     -e "TZ=${TZ_VALUE}"
+    --pull "$PULL_POLICY"
 )
 if [[ "$SECCOMP_OPT" != "0" ]]; then
     DOCKER_ARGS+=(--security-opt "seccomp=${SECCOMP_OPT}")
@@ -252,7 +257,7 @@ fi
 # ---- 启动回显（与上面的实际落位一一对应）----
 echo "模式 : $MODE"
 echo "容器 : $ACTIVE_CONTAINER_NAME"
-echo "镜像 : $IMAGE"
+echo "镜像 : $IMAGE (--pull=$PULL_POLICY，规范化引用名)"
 echo "挂载 : $PROJECT_ROOT -> $WORKING_DIR （整个项目）"
 echo "用户 : ${HOST_UID}:${HOST_GID} （非 root，与当前终端一致）"
 if [[ "$SECCOMP_OPT" == "0" ]]; then
