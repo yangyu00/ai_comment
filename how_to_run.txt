@@ -19,13 +19,6 @@ ai_comment 容器运行说明（run.sh 使用手册）
     python3 -m unittest discover -s tests -v
     流水线 sftp_get → ai_comment → sftp_put（离线回归由假模型注入跑通）
 
-  运行模式与通用范本的差异（仅就运行模式而言）：
-    * 没有监听端口，故没有「端口映射模式」「HTTP 探活模式」，run.sh 不拼 -p；
-    * 按包体实际能力映射出 once / check / cli / exec / cleanup / test / shell
-      等一次性与交互模式，包体里没有的调度/清理目录不硬造模式；
-    * 包体自带的一次性脚本（scripts/alert_status.py 等）用 cli / exec 透传参数执行；
-    * 常驻模式 schedule/all 是默认模式，后台长驻并带重启策略与日志轮转；
-    * 一次性/交互模式使用独立容器名且自动前台，常驻调度无需停服即可补跑。
 
 1. 前置条件
 -----------
@@ -58,6 +51,8 @@ ai_comment 容器运行说明（run.sh 使用手册）
       DOCKER_LOG_LIMIT, DOCKER_LOG_MAX_SIZE, DOCKER_LOG_MAX_FILE,
       AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD, AI_COMMENT_ENV_FILE, PULL_POLICY
       全局选项 --seccomp <值> 与 SECCOMP_OPT 等价。
+  * 未设置或留空时由 run.sh 的变量赋值行回落默认值（见 usage() 与第 7 节参数速查）；
+    DETACH 只允许 0/1、STARTUP_CHECK_SECONDS 只允许非负整数，越界以退出码 2 退出。
   * 端口解析口径「命令行 > .env > 默认」在本项目没有落点：
     没有进程监听端口，AC_SFTP_PORT 与 AC_MODEL_BASE_URL 里的端口都是出站对端端口，
     因此 run.sh 不解析端口、不拼 -p；-e TZ=${TZ_VALUE} 固定注入，默认值 Asia/Shanghai。
@@ -112,9 +107,6 @@ ai_comment 容器运行说明（run.sh 使用手册）
 
 5. 端口口径
 -----------
-  无 HTTP server、无监听端口、无 EXPOSE、无 -p 映射；
-  docker run 参数行里不会出现 -p，也没有「端口解析值」参与进程监听。
-  AC_SFTP_PORT 与 AC_MODEL_BASE_URL 中的端口都是出站对端端口，不映射到容器。
   与端口无关但会注入的是 -e TZ=${TZ_VALUE}（默认 Asia/Shanghai），
   调度时刻与文件名内 14 位时间戳按进程本地时间计算。
 
@@ -122,6 +114,10 @@ ai_comment 容器运行说明（run.sh 使用手册）
 ------------------------
   * 常驻容器内 PID 1 为 python3 -m ai_comment，同时调度全部启用业务线，
     每条业务线独立监督、异常隔离；HEALTHCHECK 另起短命进程探 PID 1 与状态心跳。
+  * HEALTHCHECK 指令为 --interval=60s --timeout=20s --start-period=10s --retries=3，
+    执行 python3 -m ai_comment.runtime.healthcheck：先核 PID 1 命令行，再按各线
+    heartbeat_at 与 stale_seconds 判定，连续失败阈值由 AI_COMMENT_FAILURE_UNHEALTHY_THRESHOLD
+    控制（默认 0 关闭）。
   * STARTUP_CHECK_SECONDS（默认 3，0 = 关闭）：后台启动后等待该秒数，
     读 RestartCount 判断崩溃循环并告警；容器已退出时归档日志并回显启动日志，
     exit != 0 时报错退出、容器保留；exit = 0 正常结束则自动清理。
@@ -196,4 +192,4 @@ ai_comment 容器运行说明（run.sh 使用手册）
     想后台跑请显式 DETACH=1，并注意一次性容器名带时间戳后缀。
 
   Q 本手册与 ./run.sh help 不一致时以谁为准？
-    以 run.sh 的 usage() 与实际参数行为为准；本文第 3/7 节与之一一对应。
+    以 run.sh 的 usage() 与实际参数行为为准。

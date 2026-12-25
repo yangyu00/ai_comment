@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # ai_comment 部署侧运行器
-# 运行时公共段全部落在 DOCKER_ARGS：后台 / 前台 / 一次性任务均生效。
 set -euo pipefail
 
 IMAGE="${IMAGE:-docker.io/library/ai_comment:selfcontained}"

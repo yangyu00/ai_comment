@@ -1,4 +1,4 @@
-# ai_comment 标准 Dockerfile（路径 A：联网 + daemon 直接 build）
+# ai_comment 标准 Dockerfile（联网 + daemon 直接 build）
 # 依赖层单独成层、源码层在后；运行期 -v <项目根>:/app 挂卷覆盖源码层。
 # 无 HTTP server / 无监听端口，故不写 EXPOSE，也不做 -p 映射。
 FROM python:3.12-slim
