@@ -3,7 +3,7 @@
 # 运行时公共段全部落在 DOCKER_ARGS：后台 / 前台 / 一次性任务均生效。
 set -euo pipefail
 
-IMAGE="${IMAGE:-ai_comment:runtime-selfcontained}"
+IMAGE="${IMAGE:-ai_comment:selfcontained}"
 CONTAINER_NAME="${CONTAINER_NAME:-ai_comment}"
 ACTIVE_CONTAINER_NAME="$CONTAINER_NAME"
 WORKING_DIR="${WORKING_DIR:-/app}"          # 与 Dockerfile 的 WORKDIR 一致
@@ -106,7 +106,7 @@ usage() {
   --seccomp <值>      unconfined（默认）/ 0（不传 --security-opt）/ 自定义 profile 路径
 
 环境变量:
-  IMAGE=...                     镜像名，默认 ai_comment:runtime-selfcontained
+  IMAGE=...                     镜像名，默认 ai_comment:selfcontained（本次交付的自包含归档标签）
   CONTAINER_NAME=...            常驻容器名，默认 ai_comment
   WORKING_DIR=...               容器工作目录，默认 /app
   PROJECT_ROOT_OVERRIDE=...     覆盖项目根（默认 run.sh 所在目录）
