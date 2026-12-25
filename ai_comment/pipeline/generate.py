@@ -46,7 +46,6 @@ async def _batch_query(config, client, sys_contents, user_contents) -> list:
     """一个分块只占一次跨进程配额，块内并发由 ModelClient 的进程内信号量限流。
 
     配额由 cli 经 transport_config 下发（常驻与补跑容器共享 output/ 下的 token 文件）；
-    原先每条模型请求都做一次 flock 扫描 + to_thread 调度，是全流程最明显的热点。
     """
     quota = config.get("BATCH_QUOTA")
     if quota is None:

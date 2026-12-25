@@ -268,7 +268,7 @@ ai_comment 容器运行说明
   Q: 路径 A 与路径 B 怎么选？
      A: 有可达镜像仓库/PyPI 源且要迭代依赖 => 路径 A 直接 build；离线内网、
         仓库不可达、要求 load 后即可 run => 路径 B 的 ai_comment-selfcontained.tar。
-        两者镜像标签都用 ai_comment:runtime-selfcontained，run.sh 不用改。
+        路径 A 用 ai_comment:runtime-selfcontained（run.sh 默认），路径 B 用 ai_comment:selfcontained 且须显式指定 IMAGE。
   Q: 容器显示 healthy 但批次一直失败，怎么看？
      A: 读 output/.batch.<业务线>.status：last_result / last_failure_at / last_error /
         consecutive_failures；也可用 ./run.sh exec python3 -m ai_comment.runtime.healthcheck

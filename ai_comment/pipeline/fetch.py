@@ -98,7 +98,7 @@ async def sftp_get(config):
                 # RemoteNotReadyError / 传输中断：按取数预算平稳重试
                 logger.warning("远端文件尚未就绪（第 %d/%d 次）: %s", attempt, retry_times, exc)
             # 其余异常（编程错误、契约漂移等）直接上抛，由调度器包装后
-            # 经退出码 3 / 监督循环暴露，不再伪装成「文件未就绪」空转轮询
+            # 经退出码 3 / 监督循环暴露
 
         if _input_ready(local_path):
             logger.info("现本地存在待处理文件，本地路径: %s", local_path)

@@ -24,8 +24,7 @@ class ModelClient:
     def __init__(self, config: dict):
         self._config = config
         self._session = None
-        # 进程内并发上限；跨进程总闸由 generate._batch_query 在分块级获取一次，
-        # 不再让每条请求都去抢一次 token 文件。
+        # 进程内并发上限；跨进程总闸由 generate._batch_query 在分块级获取一次。
         self._semaphore = asyncio.Semaphore(max(1, int(config["MODEL_CONCURRENCY"])))
 
     async def _ensure_session(self):

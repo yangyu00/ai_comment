@@ -138,7 +138,7 @@ class CleanupManyEquivalenceTest(unittest.TestCase):
 
 class CleanupRoutingTest(unittest.TestCase):
     def test_cleanup_only_uses_single_merged_call(self):
-        """--cleanup-only 只调一次 cleanup_many，不再逐线调用 cleanup。"""
+        """--cleanup-only 只调一次 cleanup_many。"""
         with tempfile.TemporaryDirectory() as tmp:
             m = {s.profile: s for s in _settings_map(Path(tmp))}
             calls = []

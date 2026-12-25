@@ -163,7 +163,7 @@ class CrossProcessQuotaTest(unittest.TestCase):
             cli._MODEL_SEMAPHORE.set(None)
             self.assertIs(cfg["BATCH_QUOTA"], quota)
             self.assertNotIn("GLOBAL_QUOTA", cfg)
-            # 跨进程配额不再挂到每条请求上；块内只做进程内限流
+            # 块内只做进程内限流
             self.assertIsInstance(semaphore, asyncio.Semaphore)
             self.assertEqual(semaphore._value, s.model_concurrency)
 
